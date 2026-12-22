@@ -7,6 +7,8 @@ Python binding of cedar (implementation of efficiently-updatable double-array tr
 
 # system library
 import sys
+from os import fsencode as _fsencode
+from types import GenericAlias as _GenericAlias
 
 # stl classes
 from libc.stdlib cimport free
@@ -44,6 +46,10 @@ cdef extern from "Python.h":
     Py_ssize_t PyBytes_GET_SIZE(object o)
     object PyBytes_FromStringAndSize(const char* v, Py_ssize_t len)
     int PyBytes_AsStringAndSize(object o, char** buf, Py_ssize_t* length) except -1
+
+cdef extern from "limits.h":
+    int INT_MIN
+    int INT_MAX
 
 ### sentinel values
 # C level mirrors of base_trie.NO_VALUE / NO_PATH. The class attributes stay as
@@ -135,6 +141,20 @@ cdef unicode to_unicode(object s):
         raise TypeError("expected str, bytes or unicode, but given: %s" % type(s).__name__)
 
 
+cdef bytes path_to_bytes(object filepath):
+    """Encode a path (str or os.PathLike) for cedar's fopen().
+    (str または os.PathLike のパスを cedar の fopen() 向けに変換する)
+
+    A NUL would silently cut the name short, so it is refused, as the builtin
+    ``open()`` does.
+    (NUL があると別名のファイルを黙って開くため、組み込みの open() と同様に拒否する)
+    """
+    cdef bytes encoded = _fsencode(filepath)
+    if b'\0' in encoded:
+        raise ValueError("embedded null byte in the file path")
+    return encoded
+
+
 cdef class base_trie:
     """
     base trie class
@@ -142,6 +162,12 @@ cdef class base_trie:
     """
     cdef da[int] obj
     cdef readonly root
+    # Bumped whenever the node layout changes, so that a running generator can
+    # notice that its position is no longer valid.
+    # (ノード配置が変わるたびに増やす。実行中のジェネレータが位置の失効を検出する)
+    cdef size_t _version
+    # Number of generators currently walking this trie. (走査中のジェネレータ数)
+    cdef Py_ssize_t _iterators
     NO_VALUE = -1
     NO_PATH  = -2
 
@@ -150,6 +176,7 @@ cdef class base_trie:
         self.root = node(self, 0, 0)
 
     cpdef void clear(self, bool reuse=True):
+        self._version += 1
         self.obj.clear(reuse)
 
     cpdef size_t capacity(self):
@@ -177,11 +204,28 @@ cdef class base_trie:
         cdef int result = self.obj.next(from_id, length, root)
         return result, from_id, length
 
-    cpdef int open(self, str filepath, str mode = 'rb', size_t offset = 0, size_t size = 0):
-        return self.obj.open(str_to_bytes(filepath), str_to_bytes(mode), offset, size)
+    @classmethod
+    def __class_getitem__(cls, item):
+        """Allow ``base_trie[str]`` in annotations. (型注釈での添字表記を許す)"""
+        return _GenericAlias(cls, item)
 
-    cpdef int save(self, str filepath, str mode = 'wb', bool shrink = True):
-        return self.obj.save(str_to_bytes(filepath), str_to_bytes(mode), shrink)
+    cpdef int open(self, object filepath, str mode = 'rb', size_t offset = 0, size_t size = 0):
+        cdef bytes path = path_to_bytes(filepath)
+        self._version += 1
+        return self.obj.open(path, str_to_bytes(mode), offset, size)
+
+    cpdef int save(self, object filepath, str mode = 'wb', bool shrink = True):
+        return self.obj.save(path_to_bytes(filepath), str_to_bytes(mode), self._may_shrink(shrink))
+
+    cdef bool _may_shrink(self, bool shrink):
+        """Skip the shrinking while a generator is walking the trie.
+
+        Shrinking rewrites the tail array in place and would invalidate the
+        generator's position. It only affects the size of the image.
+        (shrink は tail 配列を書き換え、走査中の位置を失効させるため見送る。
+         影響するのはイメージの大きさだけ)
+        """
+        return shrink and self._iterators == 0
 
     cpdef bytes dumps(self, bool shrink=True):
         """Serialize the trie image into bytes. (トライイメージを bytes に直列化する)
@@ -201,7 +245,7 @@ cdef class base_trie:
         cdef size_t length = 0
         # cedarpp.h allocates the image and hands ownership to us.
         # (cedarpp.h 側で確保し、所有権を受け取る)
-        self.obj.save(&buf, &length, shrink)
+        self.obj.save(&buf, &length, self._may_shrink(shrink))
         try:
             return PyBytes_FromStringAndSize(buf, <Py_ssize_t>length)
         finally:
@@ -237,6 +281,7 @@ cdef class base_trie:
             # (イメージは必ず tail 長のプレフィックスを持つため、空バッファは
             #  定義上不正。長さ0のビューのアドレスは取らない)
             return -1
+        self._version += 1
         return self.obj.open(<const char*>(&view[0]), <size_t>view.shape[0])
 
     def __reduce__(self):
@@ -259,12 +304,12 @@ cdef class base_trie:
 
         Same results in the same order as
         ``common_prefix_search()``, produced one at a time so that no list is
-        materialized; iterate it or convert with ``list()``. Results are not
-        guaranteed if the trie is modified while iterating.
+        materialized; iterate it or convert with ``list()``. Adding or removing
+        keys while iterating raises ``RuntimeError``.
         (key の前置キーを短い順に ``(key, value, node_id)`` で遅延生成する。
          common_prefix_search() と同じ結果を同じ順で1件ずつ生成する。
-         list に変換するかそのまま反復する。反復中にトライを変更した場合の
-         結果は保証されない)
+         list に変換するかそのまま反復する。反復中にキーを増減させると
+         RuntimeError になる)
         """
         return _iter_common_prefix_search(self, key, from_id, max_size)
 
@@ -275,12 +320,12 @@ cdef class base_trie:
         The key field is the part of each matching key *below* ``key`` — the
         same relative suffix the list version returns. Same results in the
         same order as ``common_prefix_predict()``, produced one at a time;
-        iterate it or convert with ``list()``. Results are not guaranteed if
-        the trie is modified while iterating.
+        iterate it or convert with ``list()``. Adding or removing keys while
+        iterating raises ``RuntimeError``.
         (key で始まるキーをソート順に ``(suffix, value, node_id)`` で遅延生成する。
          key フィールドは list 版と同じく、プレフィックス key より下の部分のみ。
          common_prefix_predict() と同じ結果を同じ順で1件ずつ生成する。
-         反復中にトライを変更した場合の結果は保証されない)
+         反復中にキーを増減させると RuntimeError になる)
         """
         return _iter_common_prefix_predict(self, key, from_id, max_size)
 
@@ -460,6 +505,40 @@ cdef str reserved_value_message(int value):
         "'end of traversal'" % (value, _NO_VALUE, _NO_PATH)
     )
 
+cdef inline void note_insertion(base_trie trie, const char* key, size_t keylen):
+    """Record that a write is about to add a new key.
+
+    Only consulted by running generators, so the extra lookup is skipped when
+    there are none. Overwriting an existing key moves nothing and is allowed
+    during iteration, as with the builtin dict.
+    (新しいキーの追加を記録する。参照するのは走査中のジェネレータだけなので、
+     無ければ検索を省く。既存キーの上書きは配置を変えないため、組み込みの dict と
+     同じく走査中でも許す)
+    """
+    if trie._iterators > 0 and exact_match_value(trie, key, keylen) == _NO_VALUE:
+        trie._version += 1
+
+cdef inline int check_unchanged(base_trie trie, size_t version) except -1:
+    """Raise if keys were added or removed since ``version``.
+    (version 以降にキーの増減があれば例外を送出する)"""
+    if trie._version != version:
+        raise RuntimeError("trie changed during iteration")
+    return 0
+
+cdef int erase(base_trie trie, const char* key, size_t keylen, npos_t from_id):
+    cdef int result = trie.obj.erase(key, keylen, from_id)
+    if result == 0:
+        trie._version += 1
+    return result
+
+cdef (int, npos_t, size_t) traverse(base_trie trie, const char* key, size_t keylen, npos_t from_id, size_t pos):
+    cdef int result
+    if pos > keylen:
+        # cedar would read past the end of the key. (キーの末尾を越えて読んでしまう)
+        raise ValueError("pos is beyond the end of the key")
+    result = trie.obj.traverse(key, from_id, pos, keylen)
+    return result, from_id, pos
+
 cdef int set(base_trie trie, const char* key, size_t keylen, int value) except *:
     cdef int* r
     if keylen == 0:
@@ -467,29 +546,50 @@ cdef int set(base_trie trie, const char* key, size_t keylen, int value) except *
     reject_embedded_nul(key, keylen)
     if value == _NO_VALUE or value == _NO_PATH:
         raise ValueError(reserved_value_message(value))
+    note_insertion(trie, key, keylen)
     r = <int*>&trie.obj.update(key, keylen, value)
     r[0] = value
     return r[0]
 
 cdef bytes suffix(base_trie trie, npos_t node_id, size_t length=0):
-    cdef bytes buf = b'\0' * length
-    trie.obj.suffix(buf, length, node_id)
+    cdef bytes buf
+    if length == 0:
+        return b''
+    # Must be a fresh object, since cedar writes into it. ``b'\0' * length`` is
+    # not one for length 1: CPython hands back the shared one-byte constant, and
+    # writing to that changed b'\0' for the whole process.
+    # (cedar が書き込むため新規のオブジェクトが必須。b'\0' * 1 は CPython が共有する
+    #  定数そのものを返すので、書き込むとプロセス全体の b'\0' が変わってしまう)
+    buf = PyBytes_FromStringAndSize(NULL, <Py_ssize_t>length)
+    trie.obj.suffix(PyBytes_AS_STRING(buf), length, node_id)
     return buf
 
 cdef int update(base_trie trie, const char* key, size_t keylen, int delta=0) except *:
+    cdef int* r
     cdef int result
+    cdef long long previous
     if keylen == 0:
         raise KeyError("empty key is invalid")
     reject_embedded_nul(key, keylen)
+    note_insertion(trie, key, keylen)
     # The result is what matters here, not the delta: a legal delta can still
     # land on a reserved value. Checking afterwards costs one comparison,
     # whereas checking beforehand would cost a second lookup.
     # (問題になるのは加算結果。事前検査では余分なルックアップが要る)
-    result = trie.obj.update(key, keylen, delta)
+    r = <int*>&trie.obj.update(key, keylen, delta)
+    result = r[0]
+    # Undoing the delta in a wider type gives the old value, unless the addition
+    # wrapped around, in which case it falls outside the range of an int.
+    # (広い型でデルタを引き戻すと元の値になる。加算が桁あふれしていれば int の範囲を外れる)
+    previous = <long long>result - delta
+    if previous > INT_MAX or previous < INT_MIN:
+        # Undo the wrap-around as well. (桁あふれの分も戻す)
+        r[0] = <int>(previous - (1LL << 32) if previous > 0 else previous + (1LL << 32))
+        raise OverflowError("the updated value does not fit in a C int")
     if result == _NO_VALUE or result == _NO_PATH:
         # Roll the delta back so that no reserved value is left behind.
         # (予約値を残さないようデルタを巻き戻す)
-        trie.obj.update(key, keylen, -delta)
+        r[0] = <int>previous
         raise ValueError(reserved_value_message(result))
     return result
 
@@ -519,6 +619,7 @@ def _iter_common_prefix_search(base_trie trie, object key, npos_t from_id, int m
     cdef npos_t node_id = from_id
     cdef size_t pos = 0
     cdef size_t limit
+    cdef size_t version
     # The type check runs when the generator body first executes, and the
     # generator frame keeps `key` alive, so the borrowed buffer stays valid
     # for the whole iteration.
@@ -541,17 +642,23 @@ def _iter_common_prefix_search(base_trie trie, object key, npos_t from_id, int m
     #  cedar 本体の commonPrefixSearch が _find(key, from, pos, pos + 1) の
     #  ループであるのと同じ構造で、node_id も結果に記録されるのと同じ
     #  tail エンコードのカーソルなので、suffix() の復元も両版で同一になる)
-    for limit in range(1, keylen + 1):
-        value = trie.obj.traverse(buf, node_id, pos, limit)
-        if value == _NO_PATH:
-            return
-        # A key ends at this length only when the value is set.
-        # (値が設定されているときだけ、この長さでキーが終端している)
-        if value != _NO_VALUE:
-            yield (trie.suffix(node_id, limit), value, node_id)
-            count += 1
-            if max_size > 0 and count >= max_size:
+    version = trie._version
+    trie._iterators += 1
+    try:
+        for limit in range(1, keylen + 1):
+            value = trie.obj.traverse(buf, node_id, pos, limit)
+            if value == _NO_PATH:
                 return
+            # A key ends at this length only when the value is set.
+            # (値が設定されているときだけ、この長さでキーが終端している)
+            if value != _NO_VALUE:
+                yield (trie.suffix(node_id, limit), value, node_id)
+                count += 1
+                if max_size > 0 and count >= max_size:
+                    return
+                check_unchanged(trie, version)
+    finally:
+        trie._iterators -= 1
 
 def _iter_common_prefix_predict(base_trie trie, object key, npos_t from_id, int max_size):
     cdef Py_ssize_t keylen
@@ -561,6 +668,7 @@ def _iter_common_prefix_predict(base_trie trie, object key, npos_t from_id, int 
     cdef npos_t node_id
     cdef npos_t subtree_root
     cdef size_t length
+    cdef size_t version
     buf = _borrow_key(trie, key, &keylen)
     if max_size == 0:
         return
@@ -568,7 +676,7 @@ def _iter_common_prefix_predict(base_trie trie, object key, npos_t from_id, int 
     # (プレフィックスを一度たどり、その終端の部分木を得る)
     subtree_root = from_id
     length = 0
-    value = trie.obj.traverse(buf, subtree_root, length)
+    value = trie.obj.traverse(buf, subtree_root, length, <size_t>keylen)
     if value == _NO_PATH:
         return
     # Enumerate the stored keys below that subtree root, the same way cedar's
@@ -578,13 +686,19 @@ def _iter_common_prefix_predict(base_trie trie, object key, npos_t from_id, int 
     # (部分木の根の下を列挙。cedar 本体の commonPrefixPredict と同じく begin()
     #  には 0 を渡す。これにより各要素の key フィールドはプレフィックスより
     #  下の部分のみになり、list 版と同一の返り値になる)
-    value, node_id, length = trie.begin(subtree_root, 0)
-    while value != _NO_PATH:
-        yield (trie.suffix(node_id, length), value, node_id)
-        count += 1
-        if max_size > 0 and count >= max_size:
-            return
-        value, node_id, length = trie.next(node_id, length, subtree_root)
+    version = trie._version
+    trie._iterators += 1
+    try:
+        value, node_id, length = trie.begin(subtree_root, 0)
+        while value != _NO_PATH:
+            yield (trie.suffix(node_id, length), value, node_id)
+            count += 1
+            if max_size > 0 and count >= max_size:
+                return
+            check_unchanged(trie, version)
+            value, node_id, length = trie.next(node_id, length, subtree_root)
+    finally:
+        trie._iterators -= 1
 
 ### specialized trie classes
 
@@ -607,7 +721,7 @@ cdef class bytes_trie(base_trie):
     cpdef int erase(self, object key, npos_t from_id=0):
         cdef Py_ssize_t keylen
         cdef const char* buf = key_as_bytes(key, &keylen)
-        return self.obj.erase(buf, <size_t>keylen, from_id)
+        return erase(self, buf, <size_t>keylen, from_id)
 
     cpdef (int, size_t, npos_t) exact_match_search(self, object key, npos_t from_id=0):
         cdef Py_ssize_t keylen
@@ -625,8 +739,7 @@ cdef class bytes_trie(base_trie):
     cpdef (int,npos_t,size_t) traverse(self, object key, npos_t from_id=0, size_t pos=0):
         cdef Py_ssize_t keylen
         cdef const char* buf = key_as_bytes(key, &keylen)
-        cdef int result = self.obj.traverse(buf, from_id, pos)
-        return result, from_id, pos
+        return traverse(self, buf, <size_t>keylen, from_id, pos)
 
     cpdef int update(self, object key, int delta=0):
         cdef Py_ssize_t keylen
@@ -652,7 +765,7 @@ cdef class str_trie(base_trie):
     cpdef int erase(self, object key, npos_t from_id=0):
         cdef Py_ssize_t keylen
         cdef const char* buf = key_as_utf8(key, &keylen)
-        return self.obj.erase(buf, <size_t>keylen, from_id)
+        return erase(self, buf, <size_t>keylen, from_id)
 
     cpdef (int, size_t, npos_t) exact_match_search(self, object key, npos_t from_id=0):
         cdef Py_ssize_t keylen
@@ -670,8 +783,7 @@ cdef class str_trie(base_trie):
     cpdef (int,npos_t,size_t) traverse(self, object key, npos_t from_id=0, size_t pos=0):
         cdef Py_ssize_t keylen
         cdef const char* buf = key_as_utf8(key, &keylen)
-        cdef int result = self.obj.traverse(buf, from_id, pos)
-        return result, from_id, pos
+        return traverse(self, buf, <size_t>keylen, from_id, pos)
 
     cpdef int update(self, object key, int delta=0):
         cdef Py_ssize_t keylen
@@ -697,7 +809,7 @@ cdef class unicode_trie(base_trie):
     cpdef int erase(self, object key, npos_t from_id=0):
         cdef Py_ssize_t keylen
         cdef const char* buf = key_as_utf8(key, &keylen)
-        return self.obj.erase(buf, <size_t>keylen, from_id)
+        return erase(self, buf, <size_t>keylen, from_id)
 
     cpdef (int, size_t, npos_t) exact_match_search(self, object key, npos_t from_id=0):
         cdef Py_ssize_t keylen
@@ -715,8 +827,7 @@ cdef class unicode_trie(base_trie):
     cpdef (int,npos_t,size_t) traverse(self, object key, npos_t from_id=0, size_t pos=0):
         cdef Py_ssize_t keylen
         cdef const char* buf = key_as_utf8(key, &keylen)
-        cdef int result = self.obj.traverse(buf, from_id, pos)
-        return result, from_id, pos
+        return traverse(self, buf, <size_t>keylen, from_id, pos)
 
     cpdef int update(self, object key, int delta=0):
         cdef Py_ssize_t keylen
@@ -727,7 +838,7 @@ cdef class unicode_trie(base_trie):
 
 cdef class node:
     """
-    internal node reprsentation
+    cursor pointing at a node of a trie
     """
     cdef readonly npos_t id
     cdef readonly npos_t root
@@ -757,12 +868,19 @@ cdef class node:
         cdef npos_t node_id
         cdef size_t length
         cdef npos_t root
-        value, root, length = self.trie.traverse(key, self.id)
-        if value != _NO_PATH:
-            value, node_id, length = self.trie.begin(root, length)
-        while value != _NO_PATH:
-            yield value, node_id, length
-            value, node_id, length = self.trie.next(node_id, length, root)
+        cdef base_trie trie = self.trie
+        cdef size_t version = trie._version
+        trie._iterators += 1
+        try:
+            value, root, length = trie.traverse(key, self.id)
+            if value != _NO_PATH:
+                value, node_id, length = trie.begin(root, length)
+            while value != _NO_PATH:
+                yield value, node_id, length
+                check_unchanged(trie, version)
+                value, node_id, length = trie.next(node_id, length, root)
+        finally:
+            trie._iterators -= 1
 
     def find_nodes(self, key):
         cdef int value
@@ -834,7 +952,7 @@ cdef class dict:
             self.trie = str_trie()
             self.fallback_cast = to_str
         elif type is bytes:
-            # should be pyton3
+            # should be python3
             self.trie = bytes_trie()
             self.fallback_cast = to_bytes
         elif type is unicode:
@@ -846,6 +964,11 @@ cdef class dict:
         self.root = node(self.trie, 0, 0)
         self.type = type
 
+    @classmethod
+    def __class_getitem__(cls, item):
+        """Allow ``pycedar.dict[str]`` in annotations. (型注釈での添字表記を許す)"""
+        return _GenericAlias(cls, item)
+
     cpdef clear(self):
         """
         clear all the strings
@@ -856,7 +979,7 @@ cdef class dict:
         """
         yield all string with prefix string `key` and its value
         :param key: prefix string
-        :return: genarator yielding tuple of (string key, int value)
+        :return: generator yielding tuple of (string key, int value)
         """
         cdef int value
         cdef npos_t node_id
@@ -868,7 +991,7 @@ cdef class dict:
         """
         yield all the string with prefix string `key`
         :param key: prefix string
-        :return: genarator yielding key string
+        :return: generator yielding key string
         """
         cdef int value
         cdef npos_t node_id
@@ -878,9 +1001,9 @@ cdef class dict:
 
     def find_values(self, key):
         """
-        find all the string with prefix string `key` and yield theire values
+        find all the string with prefix string `key` and yield their values
         :param key: prefix string
-        :return: genarator yielding int value
+        :return: generator yielding int value
         """
         cdef int value
         cdef npos_t node_id
@@ -917,7 +1040,7 @@ cdef class dict:
         """
         get node object associated with `key` string
         :param key: key string
-        :return:
+        :return: node object, or None if `key` is absent or carries no value
         """
         #return self.trie.get_node(key)
         return self.root.get_node(key)
@@ -934,10 +1057,10 @@ cdef class dict:
         """
         return self.find(self.type())
 
-    cpdef int load(self, str filepath, str mode = 'rb'):
+    cpdef int load(self, object filepath, str mode = 'rb'):
         """
         load trie data from `filepath`
-        :param filepath: file path to load trie data
+        :param filepath: file path to load trie data (str or os.PathLike)
         :param mode: file open mode
         """
         return self.trie.open(filepath, mode)
@@ -948,19 +1071,19 @@ cdef class dict:
         """
         return self.root.find_nodes(self.type())
 
-    cpdef int save(self, str filepath, str mode = 'wb', bool shrink=True):
+    cpdef int save(self, object filepath, str mode = 'wb', bool shrink=True):
         """
         save trie data into `filepath`
-        :param filepath: file path to write trie data
+        :param filepath: file path to write trie data (str or os.PathLike)
         :param mode:  file open mode
-        :param shrink: shrinking flat
+        :param shrink: whether to compact the tail array first
         """
         return self.trie.save(filepath, mode, shrink)
 
     cpdef bytes dumps(self, bool shrink=True):
         """
         serialize the trie image into bytes (see pycedar.base_trie.dumps)
-        :param shrink: shrinking flat
+        :param shrink: whether to compact the tail array first
         :return: bytes object holding the serialized trie image
         """
         return self.trie.dumps(shrink)
@@ -1039,7 +1162,7 @@ cdef class dict:
         cdef size_t length
         value, node_id, length = self.trie.begin(0, 0)
         if value == _NO_PATH:
-            raise KeyError("'popitem(): dictionary is empty'")
+            raise KeyError("popitem(): dictionary is empty")
         key = self.trie.suffix(node_id, length)
         if self.trie.erase(key) < 0:
             raise KeyError(key)

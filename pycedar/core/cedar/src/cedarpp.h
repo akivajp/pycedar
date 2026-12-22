@@ -6,11 +6,12 @@
 // the five _err() call sites throw instead of calling std::exit(1) -- allocation
 // failures throw std::bad_alloc, which reaches Python as MemoryError -- and the
 // fifth is in dump(), which pycedar never reaches. open() also closes the file
-// on its early returns, which upstream does not. _consult(), the clear() layout
-// and the STATIC_ASSERT pragmas are synced with upstream revision 1916
-// (2017-07-12). Apart from that, this file is functionally identical to
-// cedar-2022-03-18 -- whose cedarpp.h is itself unchanged since 2017, so there
-// is nothing newer to pick up.
+// on its early returns, which upstream does not. _find(), erase(),
+// _restore_block(), _push_enode(), save() and open() also carry bug fixes that
+// upstream lacks, each marked with a "pycedar:" comment. _consult(), the clear()
+// layout and the STATIC_ASSERT pragmas are synced with upstream revision 1916
+// (2017-07-12). cedar-2022-03-18 ships that same revision, so there is nothing
+// newer to pick up.
 //
 // Before editing or re-vendoring this file, read ../../README.md in this
 // repository (pycedar/core/cedar/README.md). It records what was changed, why,
@@ -304,6 +305,11 @@ namespace cedar {
       size_t pos = 0;
       const int i = _find (key, from, pos, len);
       if (i == CEDAR_NO_PATH || i == CEDAR_NO_VALUE) return -1;
+#ifndef USE_FAST_LOAD
+      // pycedar: open (fn) leaves these unset, and only update () restored them.
+      // (open (fn) の直後は未構築。復元していたのは update () だけだった)
+      if (! _ninfo || ! _block) restore ();
+#endif
       if (from >> 32) from &= TAIL_OFFSET_MASK; // leave tail as is
       bool flag = _array[from].base < 0; // have sibling
       int e = flag ? static_cast <int> (from) : _array[from].base ^ 0;
@@ -371,9 +377,15 @@ namespace cedar {
       // _test ();
       FILE* fp = std::fopen (fn, mode);
       if (! fp) return -1;
-      std::fwrite (_tail,  sizeof (char), static_cast <size_t> (*_length), fp);
-      std::fwrite (_array, sizeof (node), static_cast <size_t> (_size), fp);
-      std::fclose (fp);
+      // pycedar: report short writes. fclose () flushes the buffer, so a full
+      // disk may only show up there.
+      // (書き込み不足を報告する。ディスクフルは fclose () で初めて分かることがある)
+      const bool written
+        = std::fwrite (_tail,  sizeof (char), static_cast <size_t> (*_length), fp)
+          == static_cast <size_t> (*_length)
+        && std::fwrite (_array, sizeof (node), static_cast <size_t> (_size), fp)
+          == static_cast <size_t> (_size);
+      if (std::fclose (fp) != 0 || ! written) return -1;
 #ifdef USE_FAST_LOAD
       const char* const info
         = std::strcat (std::strcpy (new char[std::strlen (fn) + 5], fn), ".sbl");
@@ -403,6 +415,9 @@ namespace cedar {
       if (std::fseek (fp, static_cast <long> (offset), SEEK_SET) != 0) { std::fclose (fp); return -1; }
       int len = 0;
       if (std::fread (&len, sizeof (int), 1, fp) != 1) { std::fclose (fp); return -1; }
+      // pycedar: the stored length covers its own four bytes.
+      // (格納された長さは自身の 4 バイトを含む)
+      if (len < static_cast <int> (sizeof (int))) { std::fclose (fp); return -1; }
       const size_t length_ = static_cast <size_t> (len);
       if (size_ <= offset + length_) { std::fclose (fp); return -1; }
       // set array
@@ -426,10 +441,13 @@ namespace cedar {
           clear (true);
           throw std::bad_alloc ();
         }
-      if (std::fseek (fp, static_cast <long> (offset), SEEK_SET) != 0) { std::fclose (fp); return -1; }
-      if (length_ != std::fread (_tail,  sizeof (char), length_, fp) ||
+      // pycedar: the previous contents are gone by now, so reset to a valid
+      // empty trie instead of leaving half-read arrays behind.
+      // (元の中身は既に無いため、読みかけの配列を残さず空のトライに戻す)
+      if (std::fseek (fp, static_cast <long> (offset), SEEK_SET) != 0 ||
+          length_ != std::fread (_tail,  sizeof (char), length_, fp) ||
           size_   != std::fread (_array, sizeof (node), size_,   fp))
-        { std::fclose (fp); return -1; }
+        { std::fclose (fp); clear (true); return -1; }
       std::fclose (fp);
       _size = static_cast <int> (size_);
       *_length0 = 0;
@@ -652,6 +670,11 @@ namespace cedar {
             if (n.check != static_cast <int> (from)) return CEDAR_NO_VALUE;
             return n.base;
           }
+          // pycedar: label 0 leads to the node holding the value, whose
+          // `value` would then be misread as a `base` and used as an index.
+          // No stored key contains a NUL, so there is no such path.
+          // (ラベル 0 の先は値ノードで、値を base と誤読して範囲外を参照する)
+          if (! key_[pos]) return CEDAR_NO_PATH;
           size_t to = static_cast <size_t> (_array[from].base); to ^= key_[pos];
           if (_array[to].check != static_cast <int> (from)) return CEDAR_NO_PATH;
           ++pos;
@@ -663,7 +686,10 @@ namespace cedar {
       const size_t pos_orig = pos; // start position in reading _tail
       const char* const tail = &_tail[offset] - pos;
       if (pos < len) {
-        do if (key[pos] != tail[pos]) break; while (++pos < len);
+        // pycedar: stop at a NUL in the key as well; it would match the tail's
+        // terminator and run on into the value bytes behind it.
+        // (キー側の NUL が終端と一致し、後ろの値の領域まで読み進むのを防ぐ)
+        do if (! key[pos] || key[pos] != tail[pos]) break; while (++pos < len);
         if (const npos_t moved = pos - pos_orig) {
           from &= TAIL_OFFSET_MASK;
           from |= (offset + moved) << 32;
@@ -692,7 +718,12 @@ namespace cedar {
         block& b = _block[bi];
         b.num = 0;
         for (; e < (bi << 8) + 256; ++e)
-          if (_array[e].check < 0 && ++b.num == 1) b.ehead = e;
+          // pycedar: node 0 is the root. It counts as empty in block 0, but it is
+          // not on the ring of empty nodes and must never become its head, or
+          // the next erase () overwrites the root.
+          // (ノード 0 は根。空きノードの環には属さないため、先頭にすると次の
+          //  erase () で根が上書きされる)
+          if (_array[e].check < 0) { ++b.num; if (e && ! b.ehead) b.ehead = e; }
         int& head_out = b.num == 1 ? _bheadC : (b.num == 0 ? _bheadF : _bheadO);
         _push_block (bi, head_out, ! head_out && b.num);
       }
@@ -775,7 +806,9 @@ namespace cedar {
     void _push_enode (const int e) {
       const int bi = e >> 8;
       block& b = _block[bi];
-      if (++b.num == 1) { // Full to Closed
+      // pycedar: block 0 counts the root as empty, so it is full at num == 1.
+      // (ブロック 0 は根も空きに数えるため、num == 1 で満杯)
+      if (++b.num == (bi ? 1 : 2)) { // Full to Closed
         b.ehead = e;
         _array[e] = node (-e, -e);
         if (bi) _transfer_block (bi, _bheadF, _bheadC); // Full to Closed

@@ -8,6 +8,7 @@ that the primitive layer documented in the README stays covered.
 """
 
 import os
+import sys
 
 import pytest
 
@@ -419,3 +420,44 @@ def test_node_repr_and_str(trie):
     assert repr(target).startswith('pycedar.node(')
     assert 'id=' in repr(target)
     assert str(target) == repr('apple')
+
+
+### bounds (境界)
+
+def test_queries_stop_at_a_nul_byte_the_same_way_in_both_variants(trie):
+    """The list and the lazy versions used to disagree. (両版の結果が食い違っていた)"""
+    query = 'apple\x00t'
+    assert trie.common_prefix_predict(query) == []
+    assert list(trie.icommon_prefix_predict(query)) == []
+    # Keys that end before the NUL still are prefixes of the query.
+    # (NUL より手前で終わるキーは、問い合わせの接頭辞に変わりない)
+    assert [key for key, _, _ in trie.common_prefix_search(query)] == ['apple']
+    assert list(trie.icommon_prefix_search(query)) == trie.common_prefix_search(query)
+    assert trie.traverse(query)[0] == NO_PATH
+
+
+def test_traverse_rejects_a_position_past_the_key(trie):
+    assert trie.traverse('app', 0, 3) == (NO_VALUE, 0, 3)
+    for pos in (4, 2 ** 40):
+        with pytest.raises(ValueError):
+            trie.traverse('app', 0, pos)
+
+
+def test_a_short_read_leaves_an_empty_usable_trie(trie, tmp_path):
+    path = str(tmp_path / 'short.dat')
+    assert trie.save(path) == 0
+    # ``size`` claims more than the file holds. (実際より大きい size を渡す)
+    assert trie.open(path, 'rb', 0, 10 ** 6) == -1
+    assert enumerate_trie(trie) == []
+    trie.set('usable', 1)
+    assert enumerate_trie(trie) == [('usable', 1)]
+
+
+@pytest.mark.parametrize('length', [-1, 0, 3])
+def test_opening_a_file_with_an_impossible_tail_length_fails(trie, tmp_path, length):
+    path = tmp_path / 'length.dat'
+    path.write_bytes(length.to_bytes(4, sys.byteorder, signed=True) + bytes(4096))
+    before = enumerate_trie(trie)
+    assert trie.open(str(path)) == -1
+    # Rejected before the contents are touched. (中身に触れる前に拒否される)
+    assert enumerate_trie(trie) == before

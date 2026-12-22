@@ -30,7 +30,15 @@ jobs:
           # (Apple silicon ランナーには 3.9 が無いため Linux 側で担保する)
           - os: macos-latest
             python-version: "3.9"
+          # Nor for Ubuntu 26.04, which ubuntu-latest now points at; 3.9 runs
+          # on ubuntu-24.04 below instead.
+          # (ubuntu-latest が指す Ubuntu 26.04 向けの 3.9 も無いため、下で
+          #  ubuntu-24.04 を使う)
+          - os: ubuntu-latest
+            python-version: "3.9"
         include:
+          - os: ubuntu-24.04
+            python-version: "3.9"
           # The extension is declared free-threading compatible; validate it
           # without the GIL too, on the newest free-threaded release. The
           # 3.14t wheels are still tested by cibuildwheel in the release

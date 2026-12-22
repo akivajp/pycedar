@@ -1,10 +1,13 @@
 # pycedar
 
-![version](https://img.shields.io/pypi/v/pycedar.svg)
-![python](https://img.shields.io/pypi/pyversions/pycedar.svg)
-![license](https://img.shields.io/pypi/l/pycedar.svg)
+[![version](https://img.shields.io/pypi/v/pycedar.svg)](https://pypi.org/project/pycedar/)
+[![python](https://img.shields.io/pypi/pyversions/pycedar.svg)](https://pypi.org/project/pycedar/)
+[![tests](https://github.com/akivajp/pycedar/actions/workflows/tests.yml/badge.svg?branch=master)](https://github.com/akivajp/pycedar/actions/workflows/tests.yml)
+[![license](https://img.shields.io/pypi/l/pycedar.svg)](#ライセンス)
 
-``cedar``（効率的に更新可能なダブル配列トライの実装）の Cython による Python バインディングです。
+効率よく更新できるダブル配列トライ ``cedar`` を、Cython で Python から使えるようにした
+バインディングです。文字列から整数への対応表を ``dict`` のように省メモリで扱え、
+接頭辞検索もできます。
 
 The English README is available at [README.md](README.md).
 
@@ -16,18 +19,16 @@ The English README is available at [README.md](README.md).
 * 64bit プラットフォーム（Windows または POSIX 互換の Linux/macOS）
 * ソースからビルドする場合は C++ コンパイラ（wheel では不要）
 
-Linux、macOS、Windows 上の CPython 3.9 〜 3.15 で動作を検証しています。Python
-3.14 / 3.15 のフリースレッド版（``3.14t``、``3.15t``）も含みます。wheel は Linux (x86_64,
-aarch64)、macOS (x86_64, arm64)、Windows (AMD64, ARM64) 向けに提供します。
-モジュールはフリースレッド
-対応を宣言しているため、フリースレッドインタプリタ上で ``ModuleNotFoundError``
-にならずに動作します。*別々の* トライオブジェクトを複数スレッドから使う並行
-アクセスはサポート対象です（[制約事項](#制約事項) 参照）。
+Linux、macOS、Windows 上の CPython 3.9 〜 3.15 で動作を検証しています。3.14 と
+3.15 のフリースレッド版（``3.14t``、``3.15t``）も対象です。wheel は Linux (x86_64,
+aarch64)、macOS (x86_64, arm64)、Windows (AMD64, ARM64) 向けに提供しています。
+フリースレッド対応を宣言しているため、import しても GIL は有効になりません。
+複数のスレッドから**別々の**トライを同時に使えます（[制約事項](#制約事項) 参照）。
 
 ## なぜダブル配列トライを使うのか
 
-トライはキーを配列に符号化して保持するため、キーごとの文字列オブジェクトを
-別途持つ必要がありません。またハッシュマップにはできない接頭辞検索に答えられます。
+トライはキーを配列の中に埋め込んで保持するため、キーごとの文字列オブジェクトが
+要りません。また、ハッシュマップではできない接頭辞検索ができます。
 
 4〜16 文字のランダムな小文字キー 200000 件を整数に対応付けた場合の実測値
 （`benchmarks/bench.py`、CPython 3.13、Linux x86_64）:
@@ -41,36 +42,37 @@ aarch64)、macOS (x86_64, arm64)、Windows (AMD64, ARM64) 向けに提供しま�
 | **合計** | **23.16 MB** | **4.40 MB** |
 | 1キーあたり | 121 バイト | 23 バイト |
 
-一方で引き換えになるものも明確です。**単一キーの検索は `dict` のおよそ 2 倍の
-時間がかかります**（同じデータで 30 ns 対 16 ns。数値は環境により変動します）。キー数が多くメモリが問題に
-なる場合や、接頭辞検索が必要な場合に pycedar を選び、単一キーの検索しか
-必要ないなら `dict` を選ぶのが妥当です。
+その代わり、**1 件ずつの検索には `dict` のおよそ 2 倍の時間がかかります**（同じ
+データで 30 ns 対 16 ns。数値は環境によって変わります）。キーが多くてメモリ使用量が
+問題になる場合や、接頭辞検索が必要な場合は pycedar が向いています。1 件ずつの検索
+しか使わないなら `dict` で十分です。
 
-手元のデータで再現するには `python benchmarks/bench.py --help` を参照してください。
+手元の環境で計測する方法は `python benchmarks/bench.py --help` で確認できます。
 
 ## インストール
 
 ### PyPI のリリース版からインストールする
 
 ```shell
-$ pip install --user pycedar
+$ pip install pycedar
 ```
 
 ### GitHub の master からインストールする
 
 ```shell
-$ pip install --user https://github.com/akivajp/pycedar/archive/master.zip
+$ pip install https://github.com/akivajp/pycedar/archive/master.zip
 ```
 
 ## 型検査
 
 型スタブは ``pycedar-stubs`` パッケージ (PEP 561) として同梱されています。
 pycedar をインストールすれば型検査器や IDE が自動で API を認識するため、
-追加の設定は不要です。
+追加の設定は不要です。型注釈には ``pycedar.dict[str]`` や ``pycedar.dict[bytes]`` の
+ようにキーの型を書けます。
 
 ## 使い方
 
-### ダブル配列トライに基づく dict ライクなクラスを使う
+### dict のように使う
 
 ```python
 >>> import pycedar
@@ -137,7 +139,7 @@ True
 [20, 21, 23, 22]
 ```
 
-ノードを使うと、トライ上の位置を保持したまま、そこを起点に検索できます。
+ノードはトライの中の位置を表し、そこを起点に続きを検索できます。
 
 ```python
 >>> n = d.get_node('twenty')
@@ -152,7 +154,7 @@ True
 True
 ```
 
-保存と読み込み:
+ファイルへの保存と読み込みもできます。
 
 ```python
 >>> d.save('test.dat')
@@ -162,7 +164,7 @@ True
 18
 >>> list(d2.items())
 [('eighteen', 18)]
->>> d2.load('test.dat')              # トライ像全体を置き換える
+>>> d2.load('test.dat')              # 中身を丸ごと置き換える
 0
 >>> list(d2.items())
 [('nineteen', 19), ('twenty', 20), ('twenty one', 21), ('twenty three', 23), ('twenty two', 22)]
@@ -172,7 +174,7 @@ True
 [('eighteen', 18), ('nineteen', 19), ('twenty', 20), ('twenty one', 21), ('twenty three', 23), ('twenty two', 22)]
 ```
 
-トライ像はメモリ上の ``bytes`` として扱うこともでき、pickle やコピーにも対応しています:
+ファイルを使わず ``bytes`` に書き出すこともできます。pickle とコピーにも対応しています。
 
 ```python
 >>> import pickle, copy
@@ -194,13 +196,24 @@ True
 ('nineteen', 19)
 ```
 
-``popitem()`` は残存キーのうち辞書順で最小のものを返します。トライは挿入順を
-保持しないためで、ここが ``pycedar.dict`` が ``dict`` と意図的に異なる唯一の
-点です。
+#### 組み込みの ``dict`` との違い
+
+* キーは挿入順ではなくソート順（バイト順）に並びます。そのため ``popitem()`` は、
+  最後に入れたキーではなく最小のキーを取り除きます。
+* ``get()`` で既定値を省略すると、キーが無いときに ``None`` ではなく ``-1``
+  （``base_trie.NO_VALUE``）を返します。
+* ``update(key, delta)`` は 1 つのキーの値に加算するメソッドで、別の辞書を
+  取り込むものではありません。
+* ``keys()``、``values()``、``items()`` はビューではなく、一度だけ使えるジェネレータを返します。
+* 値は C の ``int`` に限られ、使えないキーと値があります（[制約事項](#制約事項) 参照）。
+
+``dict`` と同じく、反復中にキーを追加・削除すると ``RuntimeError`` になります。
+既にあるキーの値を書き換えるのは問題ありません。
 
 ### bytes をキーにする
 
-``pycedar.dict`` はキーの型でパラメータ化されており、型は厳密に検査されます。
+``pycedar.dict`` には作成時にキーの型を指定します。違う型のキーを渡すと ``TypeError`` に
+なります。
 
 ```python
 >>> b = pycedar.dict(bytes)
@@ -214,13 +227,13 @@ Traceback (most recent call last):
 TypeError: Argument 'key' has incorrect type (expected bytes, got str)
 ```
 
-``str`` のキーは cedar に渡る前に UTF-8 へエンコードされます。したがって低水準
-API が返す長さは文字数ではなく**バイト長**です。
+``str`` のキーは UTF-8 に変換してから cedar に渡します。そのため、低水準 API が返す
+長さは文字数ではなく**バイト数**です。
 
-### より低水準のデータ構造を使う
+### トライのクラスを直接使う
 
-``pycedar.dict`` はトライクラスの薄いラッパーにすぎません。cedar 本来の
-セマンティクスが必要な場合は、トライクラスを直接使えます。
+``pycedar.dict`` はトライクラスの薄いラッパーです。cedar 本来の動作が必要な場合は、
+トライクラスを直接使えます。
 
 ```python
 >>> t = pycedar.str_trie()
@@ -233,17 +246,17 @@ API が返す長さは文字数ではなく**バイト長**です。
 
 >>> t.exact_match_search('apple')      # (値, 長さ, ノードID)
 (1, 5, 259)
->>> t.exact_match_search('app')[0]     # 接頭辞は値を持たない
+>>> t.exact_match_search('app')[0]     # キーの途中までなので値が無い
 -1
 
->>> t.common_prefix_search('applet')   # 問い合わせの接頭辞となる全キー
+>>> t.common_prefix_search('applet')   # 'applet' の接頭辞になっているキー
 [('apple', 1, 259), ('applet', 2, 368)]
 >>> [key for key, value, node_id in t.common_prefix_predict('app')]
 ['le', 'let', 'ly']
 
 >>> t.erase('apply')
 0
->>> t.erase('apply')                   # 既に削除済み
+>>> t.erase('apply')                   # 削除済み
 -1
 >>> t.num_keys()
 2
@@ -251,31 +264,33 @@ API が返す長さは文字数ではなく**バイト長**です。
 
 2 種類の接頭辞検索の違いに注意してください。
 
-* ``common_prefix_search(key)`` は ``key`` の**接頭辞になっている完全なキー**を返します。
-* ``common_prefix_predict(key)`` は ``key`` で始まる全キーの**残りの接尾辞**を返します。
+* ``common_prefix_search(key)`` は、登録済みのキーのうち ``key`` の**接頭辞になっている
+  もの**を返します。キーは全体が返ります。
+* ``common_prefix_predict(key)`` は、``key`` で始まる登録済みのキーを探し、``key`` より
+  **後ろの部分だけ**を返します。
 
-どちらにも、結果をリストにまとめず1要素ずつ生成する遅延版があります。クエリが
-トライの大部分に一致しうる場合や、先頭の数件だけで十分な場合に有効です。
+どちらにも、結果をリストにまとめず 1 件ずつ返す遅延版があります。一致するキーが
+非常に多い場合や、先頭の数件だけ欲しい場合に使います。
 
 ```python
->>> [key for key, value, node_id in t.icommon_prefix_predict('app')]   # この時点で 'apply' は削除済み
+>>> [key for key, value, node_id in t.icommon_prefix_predict('app')]   # 'apply' は上で削除済み
 ['le', 'let']
 >>> list(t.icommon_prefix_search('applet'))
 [('apple', 1, 259), ('applet', 2, 368)]
 ```
 
-遅延版は list 版と同じ組を同じ順で返します。反復中にトライを変更した場合の
-結果は保証されません。遅延の効果はどこで打ち切るか次第です。上の表と同じ
-20000 キーで ``benchmarks/bench.py`` により計測したところ、2 文字の predict で
-先頭 1 件のみの取得は全件 list 化の約 1/10 (プレフィックスあたり 332 ns に対し
-2892 ns) でした。一方、ジェネレータを最後まで消費すると list 版より約 1 割
-遅くなります。search の結果はキー 1 バイトあたり最大 1 件に限られるため、
-どちらの形でも安価です。
+遅延版は、リスト版と同じ結果を同じ順で返します。反復中にキーを追加・削除すると
+``RuntimeError`` になります。速くなるかどうかは、どこで打ち切るかで決まります。
+``benchmarks/bench.py`` の既定の 20000 キーで計測したところ、2 文字の
+``common_prefix_predict`` で先頭の 1 件だけを取り出す時間は、全件をリストにする場合の
+約 1/10 でした（接頭辞 1 つあたり 332 ns 対 2892 ns）。最後まで取り出すと、リスト版より
+約 1 割遅くなります。``common_prefix_search`` の結果はキー 1 バイトにつき最大 1 件なので、
+どちらを使っても時間はかかりません。
 
-トライ（または部分木）の列挙には ``begin`` / ``next`` を使います。
+トライ全体や部分木を列挙するには ``begin`` / ``next`` を使います。
 
 ```python
->>> result, from_id, pos = t.traverse('app')   # 部分木を特定する
+>>> result, from_id, pos = t.traverse('app')   # 部分木の位置を求める
 >>> value, node_id, length = t.begin(from_id, pos)
 >>> while value != pycedar.base_trie.NO_PATH:
 ...     print(t.suffix(node_id, length), value)
@@ -292,108 +307,121 @@ applet 2
 
 | メンバー | 説明 |
 | --- | --- |
-| ``NO_VALUE`` | ``-1``。ノードは存在するが値を持たない場合に返る。 |
-| ``NO_PATH`` | ``-2``。経路が存在しない場合に返り、走査の終端条件としても使われる。 |
-| ``root`` | トライ根の ``node`` オブジェクト。 |
-| ``clear(reuse=True)`` | 全キーを破棄する。 |
+| ``NO_VALUE`` | ``-1``。ノードはあるが値が無いときに返る。 |
+| ``NO_PATH`` | ``-2``。該当する経路が無いときに返る。列挙の終わりも表す。 |
+| ``root`` | トライの根を指す ``node`` オブジェクト。 |
+| ``clear(reuse=True)`` | すべてのキーを削除する。 |
 | ``capacity()``, ``size()``, ``length()``, ``total_size()``, ``unit_size()``, ``nonzero_size()``, ``nonzero_length()``, ``num_keys()`` | cedar の内部統計。``num_keys()`` は登録済みキー数。 |
 | ``begin(from_id=0, length=0)`` | 列挙を開始する。``(値, ノードID, 長さ)`` を返す。 |
 | ``next(node_id, length, root=0)`` | 列挙を進める。``(値, ノードID, 長さ)`` を返す。 |
-| ``open(filepath, mode='rb', offset=0, size=0)`` | トライ像を読み込む。成功で ``0``、失敗で ``-1``。 |
-| ``save(filepath, mode='wb', shrink=True)`` | トライ像を書き出す。成功で ``0``、失敗で ``-1``。 |
-| ``dumps(shrink=True)`` | トライ像を ``bytes`` として返す。``save()`` が書き出すものとバイト単位で同一レイアウトのため、相互運用できる。 |
-| ``loads(data)`` | bytes 類（``bytes``、``bytearray``、``memoryview`` など）が格納するトライ像で中身を置き換える。``0`` / ``-1`` を返す。失敗した ``load()`` と異なり、不正な入力は現在の中身に触れる前に拒否されるため、中身は保持される。 |
-| ``icommon_prefix_search(key, from_id=0, max_size=-1)`` | ``common_prefix_search()`` の遅延ジェネレータ版。同じ ``(キー, 値, ノードID)`` を1件ずつ生成する。各特殊化クラスが継承する。 |
-| ``icommon_prefix_predict(key, from_id=0, max_size=-1)`` | ``common_prefix_predict()`` の遅延ジェネレータ版。同じ ``(接尾辞, 値, ノードID)`` を1件ずつ生成する。各特殊化クラスが継承する。 |
+| ``open(filepath, mode='rb', offset=0, size=0)`` | 保存したトライを読み込む。成功で ``0``、失敗で ``-1`` を返す。 |
+| ``save(filepath, mode='wb', shrink=True)`` | トライをファイルに保存する。成功で ``0``、失敗で ``-1`` を返す。 |
+| ``dumps(shrink=True)`` | トライを ``bytes`` に書き出して返す。``save()`` のファイルとバイト単位で同じ形式なので、相互に読み込める。 |
+| ``loads(data)`` | ``dumps()`` や ``save()`` のデータで中身を置き換える。``bytes``、``bytearray``、``memoryview`` などを渡せる。``0`` / ``-1`` を返す。形式が不正なら、元の中身を残したまま ``-1`` を返す。 |
+| ``icommon_prefix_search(key, from_id=0, max_size=-1)`` | ``common_prefix_search()`` の遅延版。同じ ``(キー, 値, ノードID)`` を 1 件ずつ返すジェネレータ。下記の各クラスで使える。 |
+| ``icommon_prefix_predict(key, from_id=0, max_size=-1)`` | ``common_prefix_predict()`` の遅延版。同じ ``(接尾辞, 値, ノードID)`` を 1 件ずつ返すジェネレータ。下記の各クラスで使える。 |
 
 ### ``pycedar.str_trie`` / ``pycedar.bytes_trie`` / ``pycedar.unicode_trie``
 
-それぞれ ``str`` キー、``bytes`` キー、``unicode`` キー向けの ``base_trie`` の
-特殊化です。Python 3 では ``unicode`` は ``str`` と同一のため、
-``unicode_trie`` は ``str_trie`` と同じ挙動になり、後方互換のためだけに残されています。
+``base_trie`` の派生クラスで、キーの型がそれぞれ ``str``、``bytes``、``unicode`` です。
+Python 3 では ``unicode`` は ``str`` と同じなので、``unicode_trie`` の動作は ``str_trie`` と
+変わりません。後方互換のために残しています。
 
-``base_trie`` のメンバーに加えて、以下を持ちます。
+``base_trie`` のメンバーに加えて、次のメソッドがあります。
 
 | メソッド | 説明 |
 | --- | --- |
-| ``set(key, value)`` | ``key`` を ``value`` で登録する。格納した値を返す。空キーでは ``KeyError``。 |
-| ``update(key, delta=0)`` | 必要なら ``key`` を登録し、値に ``delta`` を加算する。新しい値を返す。 |
-| ``erase(key, from_id=0)`` | ``key`` を削除する。成功で ``0``、未登録なら ``-1``。 |
-| ``exact_match_search(key, from_id=0)`` | ``(値, 長さ, ノードID)`` を返す。未発見時の値は ``NO_VALUE`` / ``NO_PATH``。 |
-| ``common_prefix_search(key, from_id=0, max_size=-1)`` | ``key`` の接頭辞となる全キーについて ``(キー, 値, ノードID)`` のリストを返す。 |
-| ``common_prefix_predict(key, from_id=0, max_size=-1)`` | ``key`` で始まる全キーについて ``(接尾辞, 値, ノードID)`` のリストを返す。 |
-| ``traverse(key, from_id=0, pos=0)`` | ``from_id`` から ``key`` を辿る。``(値, ノードID, 位置)`` を返す。 |
-| ``suffix(node_id, length=0)`` | ``node_id`` で終わるキーを復元する。 |
+| ``set(key, value)`` | ``key`` に ``value`` を設定する。設定した値を返す。空のキーは ``KeyError``。 |
+| ``update(key, delta=0)`` | ``key`` の値に ``delta`` を足し、新しい値を返す。未登録なら ``0`` に足して登録する。結果が C の ``int`` に収まらなければ ``OverflowError``。 |
+| ``erase(key, from_id=0)`` | ``key`` を削除する。削除したら ``0``、未登録なら ``-1`` を返す。 |
+| ``exact_match_search(key, from_id=0)`` | ``(値, 長さ, ノードID)`` を返す。見つからなければ、値は ``NO_VALUE`` か ``NO_PATH`` になる。 |
+| ``common_prefix_search(key, from_id=0, max_size=-1)`` | ``key`` の接頭辞になっているキーを、``(キー, 値, ノードID)`` のリストで返す。 |
+| ``common_prefix_predict(key, from_id=0, max_size=-1)`` | ``key`` で始まるキーを、``(接尾辞, 値, ノードID)`` のリストで返す。接尾辞は ``key`` より後ろの部分。 |
+| ``traverse(key, from_id=0, pos=0)`` | ``from_id`` から、``key`` の ``pos`` バイト目以降を順にたどる。``(値, ノードID, 位置)`` を返す。 |
+| ``suffix(node_id, length=0)`` | ``node_id`` で終わるキーの、末尾 ``length`` バイトを返す。 |
 
-``max_size`` は返す結果数の上限で、``-1`` は無制限を意味します。``from_id`` を
-指定すると検索範囲を部分木に限定できます。
+``max_size`` は返す件数の上限で、``-1`` なら無制限です。``from_id`` を指定すると、
+検索範囲をその部分木に絞れます。
 
 ### ``pycedar.node``
 
-トライ上の位置を指すカーソルです。``base_trie.root``、``dict.root``、
+トライの中の位置を表すオブジェクトです。``base_trie.root``、``dict.root``、
 ``dict.get_node()``、``dict.nodes()``、``node.find_nodes()`` から取得できます。
 
 | メンバー | 説明 |
 | --- | --- |
-| ``id``, ``length``, ``root`` | 読み取り専用の位置情報。 |
+| ``id``, ``length``, ``root`` | 位置の情報（読み取り専用）。 |
 | ``key()`` | このノードが表すキー（``root`` からの相対）。 |
-| ``value()`` | このノードに格納された値。 |
+| ``value()`` | このノードの値。 |
 | ``track()`` | ``(id, length, root)`` を返す。 |
-| ``traverse(key)`` | ``key`` 以下の部分木について ``(値, ノードID, 長さ)`` を yield するジェネレータ。 |
-| ``find_nodes(key)`` | ``key`` 以下の部分木について ``node`` を yield するジェネレータ。 |
-| ``get_node(key)`` | ``key`` に対応する ``node``。存在しないか値を持たない場合は ``None``。 |
+| ``traverse(key)`` | ``key`` 以下の部分木をたどり、``(値, ノードID, 長さ)`` を順に返すジェネレータ。 |
+| ``find_nodes(key)`` | ``key`` 以下の部分木をたどり、``node`` を順に返すジェネレータ。 |
+| ``get_node(key)`` | ``key`` の ``node``。キーが無いか、値が無ければ ``None``。 |
 
 ### ``pycedar.dict``
 
-トライに対する ``dict`` ライクなファサードです。``pycedar.dict(key_type)`` は
-``str``（既定）または ``bytes`` を受け付けます。
+トライを ``dict`` のように使うためのクラスです。``pycedar.dict(key_type)`` には
+``str``（既定）か ``bytes`` を渡します。
 
 | メンバー | 説明 |
 | --- | --- |
 | ``trie``, ``root``, ``type`` | 内部のトライ、その根の ``node``、キーの型。 |
-| ``d[key]`` | 値。存在しなければ ``KeyError``。 |
-| ``d[key] = value`` | キーを登録する。空キーでは ``KeyError``。 |
-| ``del d[key]`` | キーを削除する。存在しなければ ``KeyError``。 |
-| ``key in d``, ``len(d)``, ``iter(d)`` | 所属判定、キー数、キーの走査。 |
-| ``get(key, default=NO_VALUE)`` | 値、または ``default``。 |
-| ``set(key, value)`` | キーを登録する。格納した値を返す。 |
-| ``setdefault(key, value=0)`` | 未登録のときだけ登録する。実際の値を返す。 |
-| ``pop(key, default=…)`` | ``key`` を取り除いて値を返す。``default`` を省略して未登録の場合は ``KeyError``。 |
-| ``popitem()`` | ソート順で最初の ``(キー, 値)`` を取り除いて返す。空なら ``KeyError``。``dict.popitem()`` は最後に挿入した要素を返すのに対し、トライは挿入順を保持しないためここだけ挙動が異なる。 |
-| ``update(key, delta=0)`` | キーの値に ``delta`` を加算する。未登録なら登録する。 |
-| ``clear()`` | 全キーを破棄する。 |
-| ``keys()``, ``values()``, ``items()``, ``nodes()`` | トライ全体に対するジェネレータ。 |
-| ``find(prefix)``, ``find_keys(prefix)``, ``find_values(prefix)`` | ``prefix`` に限定したジェネレータ。 |
-| ``get_node(key)`` | ``key`` に対応する ``node``、または ``None``。 |
-| ``save(filepath, mode='wb', shrink=True)`` | トライ像を書き出す。``0`` / ``-1`` を返す。 |
-| ``load(filepath, mode='rb')`` | 保存済みのトライ像で置き換える。``0`` / ``-1`` を返す。 |
-| ``dumps(shrink=True)`` | トライ像を ``bytes`` として返す。``save()`` のファイルと相互運用できる。 |
-| ``loads(data)`` | ``dumps()``/``save()`` が生成したトライ像を bytes 類（``bytes``、``bytearray``、``memoryview`` など）で渡して置き換える。``0`` / ``-1`` を返す。 |
+| ``d[key]`` | 値を返す。キーが無ければ ``KeyError``。 |
+| ``d[key] = value`` | 値を設定する。空のキーは ``KeyError``。 |
+| ``del d[key]`` | キーを削除する。無ければ ``KeyError``。 |
+| ``key in d``, ``len(d)``, ``iter(d)`` | キーの有無、キーの数、キーの反復。 |
+| ``get(key, default=NO_VALUE)`` | 値を返す。キーが無ければ ``default`` を返す。 |
+| ``set(key, value)`` | 値を設定し、その値を返す。 |
+| ``setdefault(key, value=0)`` | キーが無いときだけ設定する。設定後の値を返す。 |
+| ``pop(key, default=…)`` | キーを取り除いて値を返す。キーが無ければ ``default`` を返し、省略時は ``KeyError``。 |
+| ``popitem()`` | ソート順で最初の ``(キー, 値)`` を取り除いて返す。空なら ``KeyError``。 |
+| ``update(key, delta=0)`` | キーの値に ``delta`` を足す。キーが無ければ ``0`` に足して登録する。 |
+| ``clear()`` | すべてのキーを削除する。 |
+| ``keys()``, ``values()``, ``items()``, ``nodes()`` | トライ全体をたどるジェネレータ。 |
+| ``find(prefix)``, ``find_keys(prefix)``, ``find_values(prefix)`` | ``prefix`` で始まるキーだけをたどるジェネレータ。 |
+| ``get_node(key)`` | ``key`` の ``node``。無ければ ``None``。 |
+| ``save(filepath, mode='wb', shrink=True)`` | トライをファイルに保存する。``0`` / ``-1`` を返す。 |
+| ``load(filepath, mode='rb')`` | 保存したトライで中身を置き換える。``0`` / ``-1`` を返す。 |
+| ``dumps(shrink=True)`` | トライを ``bytes`` に書き出して返す。``save()`` のファイルと同じ形式。 |
+| ``loads(data)`` | ``dumps()`` や ``save()`` のデータで中身を置き換える。``bytes``、``bytearray``、``memoryview`` などを渡せる。``0`` / ``-1`` を返す。 |
 
-``pycedar.dict`` (およびトライクラス) は、同じ直列化イメージを経由して
-``pickle``、``copy.copy()``、``copy.deepcopy()`` に対応しています。
+``pycedar.dict`` とトライクラスは ``pickle``、``copy.copy()``、``copy.deepcopy()`` に対応して
+います。内部では ``dumps()`` と同じ形式を使います。
+
+``filepath`` には ``str`` のほか、``pathlib.Path`` などのパスオブジェクトを渡せます。
 
 ``pycedar.__version__`` でインストール済みパッケージのバージョンを取得できます。
 
 ## 制約事項
 
-### 並行アクセスが安全なのは別々のトライの間のみ
+### 1 つのトライを複数のスレッドから同時に操作できない
 
-モジュールはフリースレッド互換（PEP 703）を宣言しており、フリースレッド版の
-CPython 3.14 / 3.15 で動作します。これは *別々の* トライオブジェクトを複数スレッド
-から同時に使うことをカバーしており、テストスイートでも検証しています。
+フリースレッド（PEP 703）への対応を宣言しており、フリースレッド版の CPython 3.14 /
+3.15 で動作します。**別々の**トライを複数のスレッドから同時に使うことは可能で、
+テストでも検証しています。
 
-一方で、個々のトライがスレッドセーフになったわけではありません。*同一の*
-トライへの並行操作は GIL 時代と同様に競合し、破壊され得ます。共有のトライを
-扱う場合は、他の可変オブジェクトと同様にロックで保護してください。
+ただし、個々のトライはスレッドセーフではありません。フリースレッド版で**同じ**トライを
+同時に操作すると、中身が壊れたりインタプリタが落ちたりします。トライを共有する場合は
+ロックで保護してください。GIL がある場合、1 回のメソッド呼び出しの途中で割り込まれる
+ことはありませんが、複数の呼び出しをまとめて扱うにはやはりロックが必要です。
 
-### 値は C の ``int`` 幅で、うち 2 つは予約されている
+### トライを変更すると、取得済みのノードは使えなくなる
 
-値は C の ``int`` として格納されるため、``-2**31 .. 2**31-1`` に収まる必要が
-あります。これを超えると ``OverflowError`` になります。
+``node`` オブジェクトや低水準 API のノード ID は、cedar の配列の中の位置です。キーの追加と
+削除、``clear()``、``load()``、``loads()`` を行うと、位置が変わったり無効になったりします。
+``save()``、``dumps()``、pickle 化、コピーも配列を詰め直すため同様です（``save()`` と
+``dumps()`` は ``shrink=False`` を渡せば詰め直しません）。低水準 API は ID が有効かどうかを
+検査しないので、古い ID やでたらめな ID を渡すと、誤った結果が返るかインタプリタが
+落ちます。これらの操作をした後は、ノードを取得し直してください。
 
-``-1`` と ``-2`` は cedar の番兵値（``base_trie.NO_VALUE`` と
-``base_trie.NO_PATH``）であり、すべての書き込み経路が拒否します。
+### 値は C の ``int`` に限られ、``-1`` と ``-2`` は使えない
+
+値は C の ``int`` として保存するため、``-2**31`` 以上 ``2**31-1`` 以下の整数に限られます。
+範囲外の値は ``OverflowError`` になります。``update()`` の結果が範囲を外れる場合も同じで、
+元の値は変わりません。
+
+``-1`` と ``-2`` は、cedar が「値なし」（``base_trie.NO_VALUE``）と「経路なし」
+（``base_trie.NO_PATH``）を表すために使っています。どの方法でも登録できません。
 
 ```python
 >>> limited = pycedar.dict()
@@ -403,9 +431,9 @@ Traceback (most recent call last):
 ValueError: -1 is reserved and cannot be stored: ...
 ```
 
-``update()`` はデルタではなく**加算結果**を検査します。ごく普通のデルタでも
-結果が番兵値に着地しうるためです。着地した場合はデルタを巻き戻すので、
-格納されている値は変化しません。
+``update()`` では、加える値ではなく**加算した結果**を検査します。結果が ``-1`` か ``-2`` に
+なる場合は加算を取り消すので、元の値は変わりません。（``update()`` で新しく作られた
+キーの場合は、値 ``0`` で登録されたまま残ります。）
 
 ```python
 >>> limited['counter'] = 1
@@ -417,17 +445,17 @@ ValueError: -2 is reserved and cannot be stored: ...
 1
 ```
 
-これ以外の値は、負数を含めて通常どおり往復します。
+これ以外の値は、負の数も含めてそのまま保存され、読み出せます。
 
-0.3.0 より前はこの 2 つを受け付けてしまい、トライを静かに壊していました。
-``-1`` はキーを ``in`` / ``get()`` / ``d[key]`` から不可視にする一方で走査には
-現れ、``-2`` は走査をそこで打ち切って以降のキーをすべて隠していました。
-いずれかを格納していた場合、そもそも正しく読み出せていなかったことになります。
+0.3.0 より前はこの 2 つも登録でき、エラーを出さずにトライが壊れていました。``-1`` を
+登録したキーは、反復では現れるのに ``in``、``get()``、``d[key]`` では見つかりません。
+``-2`` を登録すると反復がそこで終わり、以降のキーがすべて見えなくなります。古い版で
+どちらかを登録していた場合、その値は当時から正しく読み出せていません。
 
 ### キーに NUL バイトを含められない
 
-cedar はキーの短い接尾辞を NUL 終端の配列に保持するため、キー自体が NUL を
-含むとその不変条件が壊れます。そのようなキーは拒否されます。
+cedar はキーの末尾部分を NUL 終端の文字列として配列に保存します。キー自体に NUL が
+含まれるとこの配列が壊れるため、登録を拒否します。
 
 ```python
 >>> keyed = pycedar.dict()
@@ -437,30 +465,28 @@ Traceback (most recent call last):
 ValueError: key contains a NUL byte, ...
 ```
 
-0.4.0 より前は受理されていました。しかも読み出しが狂うだけでは済まず、
-このようなキーを入れた後に接頭辞を共有するキーを入れると、メモリが破壊され
-インタプリタごと落ちていました。
+検索に使うのは問題ありません。単に見つからないだけです。
 
-### シリアライズ形式はプラットフォーム依存であり、検証機構を持たない
+0.4.0 より前は登録できていました。その後で接頭辞が同じキーを登録すると、メモリが
+壊れてインタプリタごと落ちていました。
 
-cedar ネイティブの ``.dat`` 形式は、書き出したマシンのポインタ幅とバイト
-オーダーに依存し、完全性の検証機構を一切持ちません。互換性のあるプラット
-フォーム上で pycedar が生成した、信頼できる入手元のファイルのみを読み込んで
-ください。
+### 保存形式は環境に依存し、破損や改ざんを検出できない
 
-同一レイアウトを使用する ``dumps()`` / ``loads()`` や、``pickle`` も同様です。
-pickle 化はこのトライ像を直列化するため、pickle は同一プラットフォーム間での
-み移植可能で、完全性は検証されません。
+cedar の ``.dat`` 形式は、書き出したマシンのポインタ幅とバイトオーダーに依存します。
+破損や改ざんを検出する仕組みもありません。同じ種類の環境で pycedar が書き出した、
+信頼できるファイルだけを読み込んでください。
 
-### I/O の失敗は戻り値で通知される
+``dumps()`` / ``loads()`` と ``pickle`` も同じ形式を使うため、同じ制約があります。
 
-``save()`` / ``load()`` / ``open()`` は例外を送出せず、成功で ``0``、失敗で
-``-1`` を返します。必ず戻り値を確認してください。
+### 入出力の失敗は戻り値で通知される
 
-唯一の例外がメモリ不足で、``save()`` と ``load()`` は ``-1`` を返すのではなく
-``MemoryError`` を送出します。``load()`` が失敗した場合、cedar は新しい配列を
-確保する前に既存の配列を解放するため、**トライは空になります**。インスタンス
-自体は有効なまま再利用できます。詳細は
+``save()`` / ``load()`` / ``open()`` は、失敗しても例外を送出しません。成功で ``0``、失敗で
+``-1`` を返すので、必ず戻り値を確認してください。ディスクの空き不足などで ``save()`` が
+失敗すると、書きかけのファイルが残ることがあります。
+
+ただしメモリ不足の場合は、``save()`` も ``load()`` も ``MemoryError`` を送出します。
+``load()`` がメモリ不足で失敗すると、元の中身を先に解放しているため**トライは空に
+なります**。オブジェクト自体はそのまま使い続けられます。詳細は
 [``pycedar/core/cedar/README.md``](pycedar/core/cedar/README.md) を参照してください。
 
 ## 開発
@@ -471,7 +497,7 @@ $ python -m pip install . pytest
 $ pytest
 ```
 
-``pycedar.pyx`` を編集しながらその場でビルドし直す場合:
+``pycedar.pyx`` を編集しながら、その場でビルドし直す場合は次のようにします。
 
 ```shell
 $ python -m pip install "Cython>=3.1,<4" setuptools
@@ -482,8 +508,8 @@ $ python setup.py build_ext --inplace
 
 ### ベンチマーク
 
-``benchmarks/bench.py`` が主要な操作の実行時間を計測します。変更に効果があった
-かどうかは、2 つのビルドで実行して比較してください。
+``benchmarks/bench.py`` は主な操作の実行時間を計測します。変更の効果を見るには、
+変更前と変更後のビルドでそれぞれ実行して比べてください。
 
 ```shell
 $ python benchmarks/bench.py --label before
@@ -502,21 +528,21 @@ $ python benchmarks/bench.py --label after
 3. 対応するタグを push する（例: ``git tag v0.2.0 && git push origin v0.2.0``）。
 
 [リリースワークフロー](.github/workflows/release.yml) がタグと
-``pycedar/VERSION`` の一致を検証し、``cibuildwheel`` で sdist と Linux/macOS 向け
-wheel をビルドして、Trusted Publishing により PyPI へ公開します。
+``pycedar/VERSION`` の一致を検証し、sdist と、Linux・macOS・Windows 向けの wheel
+（``cibuildwheel`` を使用）をビルドします。その後、Trusted Publishing で PyPI に公開し、
+GitHub のリリースを作成します。
 
 ## ライセンス
 
-pycedar は ``cedar`` 本体と同じ条件で配布されます（GPLv2、LGPLv2.1、
-BSD-2-Clause）。ライセンス文書は
+pycedar は ``cedar`` 本体と同じ条件で配布しています。GPLv2、LGPLv2.1、BSD-2-Clause の
+いずれかを選べます。ライセンス文書は
 [``pycedar/core/cedar/``](pycedar/core/cedar/) 以下に同梱しています。
 
 ## クレジット
 
-``cedar`` は Naoki Yoshinaga 氏によるものです。``pycedar/core/cedar/`` に同梱
-しているコピーにはローカル変更があります。変更内容とその理由、2022 年の上流
-tarball をあえて取り込まなかった判断の経緯、より新しい版へ同期する際に再適用
-すべき内容は
-[``pycedar/core/cedar/README.md``](pycedar/core/cedar/README.md) に記録しています。
+``cedar`` の作者は Naoki Yoshinaga 氏です。``pycedar/core/cedar/`` に同梱しているコピーには、
+pycedar 側で変更を加えています。変更内容とその理由、2022 年版の tarball を取り込まなかった
+理由、新しい版に更新するときに適用し直す変更は、
+[``pycedar/core/cedar/README.md``](pycedar/core/cedar/README.md) にまとめています。
 
 各リリースの貢献者は [CHANGELOG.md](CHANGELOG.md) を参照してください。
