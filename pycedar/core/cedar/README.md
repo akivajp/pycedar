@@ -46,11 +46,17 @@ Python one.
 | `open()`: a failed `malloc` calls `fclose()`, then `clear(true)`, then throws `std::bad_alloc` | Reached through `load()`. Unlike the site above, `clear(false)` has already dropped the previous contents, so the object has to be reset to a valid empty trie before the exception escapes. |
 | `open()`: every early `return -1` closes the file first | Upstream leaks the `FILE*` on all nine of those paths. A loop of failed loads exhausts the descriptor table: 200 failed loads leaked exactly 200 descriptors before the fix. |
 | `_consult()` synced with upstream revision 1916 (2017-07-12) | Upstream bug fix, applied in [#2](https://github.com/akivajp/pycedar/pull/2). |
+| `_find()`: a NUL byte in the key ends the search with `CEDAR_NO_PATH`, in the array and in the tail | Label 0 leads to the node holding a value. Upstream then uses that value as an index, so looking up `'a\0b'` could crash; in the tail, the NUL matched the terminator and the comparison ran on into the value bytes. |
+| `erase()`: calls `restore()` when `_ninfo` or `_block` is missing, as `update()` does | Both are unset after the file-based `open()`, so erasing before any insertion dereferenced a null pointer. |
+| `_restore_block()`: the root (node 0) never becomes the head of block 0's empty ring | It counts as empty but is not on the ring. Once it was the head, the next `erase()` overwrote the root, corrupting any trie that had been through `load()` / `loads()` / `pickle`. |
+| `_push_enode()`: block 0 is treated as full at `num == 1` | Its count includes the root and never reaches 0. With all 255 first bytes in use, erasing linked an occupied node into the empty ring. |
+| `save()`: returns `-1` when `fwrite()` or `fclose()` fails | Upstream ignores both, so writing to a full disk was reported as a success. |
+| `open()`: rejects a stored tail length below 4, and calls `clear(true)` after a short read | The former is checked before the contents are touched; the latter used to leave half-read arrays behind. |
 | `clear()` layout and the `STATIC_ASSERT` pragmas taken from upstream | Pure formatting, adopted to remove the compiler warnings this copy used to emit. Reduces the delta against upstream rather than adding to it. |
 | `save(char** buf, size_t* len, bool shrink)` and `open(const char* buf, size_t buf_len)` added (not upstream methods) | Memory-backed serialization for pycedar's `dumps()` / `loads()` and pickle support, so that no temp file is involved. The image layout is byte-for-byte what the file-based `save()` writes, so the two forms are interchangeable. The memory `open()` copies the buffer, so the trie owns its memory and the caller may release the original immediately; its failure paths mirror the file-based `open()` (malformed input returns `-1` before touching the contents, a failed allocation resets to a valid empty trie and throws `std::bad_alloc`). |
 
-The original lines are kept as comments next to the replacements, so the delta
-against upstream stays readable.
+The replaced `_err()` lines are kept as comments, and the later fixes are marked
+with a `pycedar:` comment, so the delta against upstream stays readable.
 
 ### The one `_err()` call site that is left
 
@@ -116,7 +122,7 @@ compiler warnings this copy used to emit:
 1 x -Wunused-local-typedefs    (from STATIC_ASSERT)
 ```
 
-There is **no functional difference left to gain**. Re-vendoring wholesale would
+There is **nothing in upstream left to gain**. Re-vendoring wholesale would
 mean re-applying the patches by hand, and silently losing them would convert
 recoverable errors back into `std::exit(1)` and reintroduce the descriptor leak
 — the worst possible regressions for a library. That risk buys nothing.
