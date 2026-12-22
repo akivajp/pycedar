@@ -7,10 +7,11 @@ Value semantics that stubs cannot express fully:
 
 * every value is a C ``int``; ``-1`` (``base_trie.NO_VALUE``) and ``-2``
   (``base_trie.NO_PATH``) are reserved sentinels and rejected by writers.
-* keys are ``str`` (encoded as UTF-8 internally) or ``bytes``; ``str`` keys
-  must not contain a NUL byte.
+* keys are ``str`` (encoded as UTF-8 internally) or ``bytes``; neither may
+  contain a NUL byte.
 """
 
+from os import PathLike
 from typing import Any, Generic, Iterator, TypeVar, overload
 
 import builtins
@@ -89,8 +90,8 @@ class base_trie(Generic[_KT]):
         self, key: _KT, from_id: int = 0, max_size: int = -1,
     ) -> Iterator[tuple[_KT, int, int]]: ...
 
-    def open(self, filepath: str, mode: str = "rb", offset: int = 0, size: int = 0) -> int: ...
-    def save(self, filepath: str, mode: str = "wb", shrink: bool = True) -> int: ...
+    def open(self, filepath: str | PathLike[str], mode: str = "rb", offset: int = 0, size: int = 0) -> int: ...
+    def save(self, filepath: str | PathLike[str], mode: str = "wb", shrink: bool = True) -> int: ...
     def dumps(self, shrink: bool = True) -> bytes: ...
     def loads(
         self, data: bytes | bytearray | memoryview,
@@ -149,10 +150,10 @@ class dict(Generic[_KT]):
     parameter and the ``__init__`` overloads let a checker infer ``dict[str]``
     from ``pycedar.dict()`` / ``pycedar.dict(str)`` and ``dict[bytes]`` from
     ``pycedar.dict(bytes)``, as typeshed does for classes whose key type is a
-    class-object argument. The class is not subscriptable at runtime.
+    class-object argument. ``pycedar.dict[str]`` also works at runtime.
     (キー型は実行時にコンストラクタで選ばれる。Generic と __init__ の
      オーバーロードにより、型検査器はコンストラクタ引数から dict[str] /
-     dict[bytes] を推論できる。クラス自体は実行時には subscription 不可能)
+     dict[bytes] を推論できる。pycedar.dict[str] という表記は実行時にも使える)
     """
 
     trie: base_trie[_KT]
@@ -193,8 +194,8 @@ class dict(Generic[_KT]):
     def find_keys(self, key: _KT) -> Iterator[_KT]: ...
     def find_values(self, key: _KT) -> Iterator[int]: ...
 
-    def load(self, filepath: str, mode: str = "rb") -> int: ...
-    def save(self, filepath: str, mode: str = "wb", shrink: bool = True) -> int: ...
+    def load(self, filepath: str | PathLike[str], mode: str = "rb") -> int: ...
+    def save(self, filepath: str | PathLike[str], mode: str = "wb", shrink: bool = True) -> int: ...
     def dumps(self, shrink: bool = True) -> bytes: ...
     def loads(
         self, data: bytes | bytearray | memoryview,

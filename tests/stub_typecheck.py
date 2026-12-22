@@ -15,6 +15,8 @@ position must follow that parameterization rather than falling back to the
  しないことを検査する)
 """
 
+from pathlib import Path
+
 import pycedar
 
 d: pycedar.dict[str] = pycedar.dict()
@@ -31,3 +33,5 @@ b_keys: list[bytes] = list(b.keys())
 d_val: int = d['a']
 s_val: int = s.setdefault('x')
 b_val: int = b.pop(b'c')
+saved: int = d.save(Path('typed.dat'))
+loaded: int = d.load('typed.dat')

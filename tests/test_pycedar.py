@@ -4,6 +4,7 @@
 """
 
 import os
+import pickle
 import random
 import string
 import tempfile
@@ -651,8 +652,6 @@ def test_loads_rejects_malformed_images():
 
 def test_pickle_roundtrip():
     import copy
-    import pickle
-
     trie = pycedar.dict()
     trie['apple'] = 1
     trie['中文'] = 2
@@ -971,3 +970,271 @@ def test_dict_repr_is_capped_and_dict_like():
     b = pycedar.dict(bytes)
     b[b'bb'] = 3
     assert repr(b) == "pycedar.dict({b'bb': 3})"
+
+
+### memory safety (メモリ安全性)
+
+def test_one_byte_keys_do_not_alias_or_corrupt_shared_constants():
+    """cedar used to write into CPython's shared one-byte ``bytes`` constant.
+
+    (CPython が共有する1バイトの bytes 定数に cedar が書き込んでいた)
+
+    Every one-byte key came back as the last one enumerated, and ``b'\\0'``
+    changed for the whole process.
+    (1バイトのキーがすべて最後に列挙したキーに化け、プロセス全体の b'\\0' も変わった)
+    """
+    raw = pycedar.dict(bytes)
+    text = pycedar.dict()
+    for index, name in enumerate('abc'):
+        raw[name.encode()] = index
+        text[name] = index
+
+    assert list(raw) == [b'a', b'b', b'c']
+    assert list(text) == ['a', 'b', 'c']
+    # Built at runtime, so that it is the shared constant and not a literal.
+    # (リテラルではなく共有定数そのものを得るため実行時に作る)
+    assert bytes([0])[0] == 0
+
+
+@pytest.mark.parametrize('value', [0, 5, 10 ** 9, -10 ** 9])
+def test_looking_up_a_key_containing_a_nul_byte_is_a_plain_miss(value):
+    """Such a query used to read a stored value as an array index and crash.
+
+    (格納値を配列の添字として読み、セグメンテーション違反になっていた)
+    """
+    d = pycedar.dict()
+    for key in ('a', 'ab', 'ac', 'long tail'):
+        d[key] = value
+
+    for query in ('\x00', 'a\x00', 'a\x00b', 'long tail\x00', 'long tail\x00\x00\x00\x00\x00z'):
+        assert query not in d
+        assert d.get(query) == pycedar.base_trie.NO_VALUE
+        assert d.get_node(query) is None
+        assert list(d.find(query)) == []
+        assert d.pop(query, None) is None
+        with pytest.raises(KeyError):
+            del d[query]
+    assert len(d) == 4
+
+
+@pytest.mark.parametrize('read_first', [False, True])
+def test_deleting_right_after_load(tmp_path, read_first):
+    """Deleting before any write used to crash after ``load()``.
+
+    (``load()`` の後、書き込みより先に削除すると落ちていた)
+    """
+    source = {'key %d' % index: index for index in range(300)}
+    d = pycedar.dict()
+    for key, value in source.items():
+        d[key] = value
+    path = tmp_path / 'erase.dat'
+    assert d.save(path) == 0
+
+    loaded = pycedar.dict()
+    assert loaded.load(path) == 0
+    if read_first:
+        # Enumerating restores only part of the bookkeeping. (走査は一部だけを復元する)
+        assert len(list(loaded)) == len(source)
+    for key in list(source)[::2]:
+        del loaded[key]
+        del source[key]
+    loaded['added'] = source['added'] = 1
+    assert dict(loaded.items()) == source
+
+
+def test_update_reports_overflow_and_keeps_the_value():
+    d = pycedar.dict()
+    for start, delta in ((2 ** 31 - 1, 1), (2 ** 31 - 1, 2 ** 31 - 1),
+                         (-2 ** 31, -1), (-2 ** 31, -2 ** 31), (2 ** 30, 2 ** 30)):
+        d['counter'] = start
+        with pytest.raises(OverflowError):
+            d.update('counter', delta)
+        assert d['counter'] == start
+
+    # The extremes themselves are reachable. (両端の値そのものには到達できる)
+    d['counter'] = 2 ** 31 - 2
+    assert d.update('counter', 1) == 2 ** 31 - 1
+    d['counter'] = -2 ** 31 + 1
+    assert d.update('counter', -1) == -2 ** 31
+
+
+### changes during iteration (走査中の変更)
+
+def _numbered(count=300):
+    d = pycedar.dict()
+    for index in range(count):
+        d['key %d' % index] = index
+    return d
+
+
+@pytest.mark.parametrize('change', [
+    lambda d, key: d.__setitem__(key + ' new', 1),
+    lambda d, key: d.update(key + ' new'),
+    lambda d, key: d.__delitem__(key),
+    lambda d, key: d.popitem(),
+    lambda d, key: d.clear(),
+    lambda d, key: d.trie.clear(False),
+    lambda d, key: d.loads(pycedar.dict().dumps()),
+], ids=['insert', 'update-insert', 'delete', 'popitem', 'clear', 'clear-no-reuse', 'loads'])
+@pytest.mark.parametrize('iterate', [
+    iter,
+    lambda d: d.items(),
+    lambda d: d.nodes(),
+    lambda d: d.find('key'),
+    lambda d: d.trie.icommon_prefix_predict('key'),
+], ids=['iter', 'items', 'nodes', 'find', 'predict'])
+def test_changing_the_keys_while_iterating_raises(iterate, change):
+    """Some of these used to crash, others ended the loop early in silence.
+
+    (落ちるか、黙って途中で終わるかのどちらかだった)
+    """
+    d = _numbered()
+    iterator = iterate(d)
+    next(iterator)
+    change(d, 'key 0')
+    with pytest.raises(RuntimeError):
+        next(iterator)
+
+
+def test_changing_the_keys_during_a_lazy_search_raises():
+    t = pycedar.str_trie()
+    for index, key in enumerate(('a', 'ab', 'abc')):
+        t.set(key, index)
+    iterator = t.icommon_prefix_search('abc')
+    assert next(iterator)[0] == 'a'
+    t.erase('abc')
+    with pytest.raises(RuntimeError):
+        next(iterator)
+
+
+def test_overwriting_values_while_iterating_is_allowed():
+    """As with the builtin dict. (組み込みの dict と同じ)"""
+    d = _numbered()
+    for key in d:
+        d[key] += 1000
+    assert sorted(d.values()) == [index + 1000 for index in range(300)]
+
+
+def test_serializing_while_iterating_does_not_disturb_the_walk(tmp_path):
+    d = _numbered()
+    for index in range(0, 300, 3):
+        del d['key %d' % index]
+    expected = list(d.items())
+
+    walked = []
+    for item in d.items():
+        walked.append(item)
+        assert d.save(tmp_path / 'walk.dat') == 0
+        restored = pycedar.dict()
+        assert restored.loads(d.dumps()) == 0
+        assert list(restored.items()) == expected
+    assert walked == expected
+
+
+def test_an_abandoned_iterator_does_not_block_later_changes():
+    d = _numbered()
+    next(d.items())
+    iterator = iter(d)
+    next(iterator)
+    iterator.close()
+    # Once no generator is active, shrinking is back in effect.
+    # (走査中のジェネレータが無くなれば shrink も再び効く)
+    for index in range(100, 300):
+        del d['key %d' % index]
+    unshrunk = len(d.dumps(shrink=False))
+    assert len(d.dumps()) < unshrunk
+    assert len(list(d)) == 100
+
+
+### file paths (ファイルパス)
+
+def test_save_and_load_accept_path_objects(tmp_path):
+    d = _numbered(3)
+    path = tmp_path / 'path.dat'
+    assert d.save(path) == 0
+    restored = pycedar.dict()
+    assert restored.load(path) == 0
+    assert list(restored.items()) == list(d.items())
+
+    raw = pycedar.str_trie()
+    assert raw.open(path) == 0
+    assert raw.save(tmp_path / 'raw.dat') == 0
+
+
+def test_a_path_containing_a_nul_byte_is_rejected(tmp_path, monkeypatch):
+    """It used to be cut short, writing a file under another name.
+
+    (途中で切れ、別名のファイルに書き込んでいた)
+    """
+    monkeypatch.chdir(tmp_path)
+    d = _numbered(1)
+    with pytest.raises(ValueError):
+        d.save('cut\x00short.dat')
+    with pytest.raises(ValueError):
+        d.load('cut\x00short.dat')
+    with pytest.raises(TypeError):
+        d.save(3)
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.skipif(not os.path.exists('/dev/full'), reason='needs /dev/full')
+@pytest.mark.parametrize('count', [3, 3000])
+def test_save_reports_a_full_disk(count):
+    """It used to return 0 with the data lost. (データを失っても 0 を返していた)"""
+    assert _numbered(count).save('/dev/full') == -1
+
+
+def test_dict_can_be_subscripted_in_annotations():
+    assert pycedar.dict[str].__origin__ is pycedar.dict
+    assert pycedar.base_trie[bytes].__args__ == (bytes,)
+
+
+### deleting after a round trip (復元後の削除)
+
+@pytest.mark.parametrize('kind', ['load', 'loads'])
+def test_deleting_after_a_round_trip_keeps_the_root_intact(tmp_path, kind):
+    """The root used to be put at the head of the list of empty nodes.
+
+    (復元時に根が空きノードの先頭として登録され、削除で上書きされていた)
+    """
+    def round_trip(d):
+        if kind == 'loads':
+            return pickle.loads(pickle.dumps(d))
+        path = tmp_path / 'round.dat'
+        assert d.save(path) == 0
+        restored = pycedar.dict(bytes)
+        assert restored.load(path) == 0
+        return restored
+
+    # The smallest sequence that corrupted the trie. (壊れる最小の手順)
+    d = round_trip(pycedar.dict(bytes))
+    d[b'\x01\x08\x07'] = 7
+    d[b'\x08\x08'] = 7
+    del d[b'\x08\x08']
+    assert dict(d.items()) == {b'\x01\x08\x07': 7}
+
+    randomizer = random.Random(20261223)
+    for _ in range(20):
+        d, expected = pycedar.dict(bytes), {}
+        for step in range(200):
+            key = bytes(randomizer.choices(b'\x01\x02\x03ab\xff', k=randomizer.randint(1, 6)))
+            if randomizer.random() < 0.6:
+                d[key] = expected[key] = step
+            else:
+                assert d.pop(key, None) == expected.pop(key, None)
+            if step % 40 == 39:
+                d = round_trip(d)
+        assert dict(d.items()) == expected
+
+
+def test_deleting_when_every_first_byte_is_in_use():
+    d = pycedar.dict(bytes)
+    expected = {}
+    for first in range(1, 256):
+        for rest in (b'', b'x'):
+            d[bytes([first]) + rest] = expected[bytes([first]) + rest] = first
+    for first in (5, 77, 200):
+        for rest in (b'', b'x'):
+            del d[bytes([first]) + rest], expected[bytes([first]) + rest]
+        d[bytes([first]) + b'y'] = expected[bytes([first]) + b'y'] = 9
+    assert dict(d.items()) == expected

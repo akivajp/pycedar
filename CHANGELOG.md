@@ -7,6 +7,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- ``save()``, ``load()`` and ``open()`` accept path objects such as
+  ``pathlib.Path``.
+- ``pycedar.dict[str]`` and ``pycedar.dict[bytes]`` work at runtime, so the
+  annotations the stubs already supported no longer raise ``TypeError``.
+
+### Changed
+
+- Adding or removing keys while iterating raises ``RuntimeError``, as with the
+  builtin ``dict``. It used to crash the interpreter or end the loop early
+  without a word. Overwriting the value of an existing key is still allowed.
+- ``update()`` raises ``OverflowError`` and keeps the old value when the result
+  does not fit in a C ``int``. It used to wrap around.
+- ``traverse()`` raises ``ValueError`` when ``pos`` is past the end of the key,
+  instead of reading out of bounds.
+- A file path containing a NUL byte raises ``ValueError``. It used to be cut
+  short, reading or writing a file under another name.
+
+### Fixed
+
+- Deleting keys after ``load()``, ``loads()``, unpickling or copying could
+  corrupt the trie or crash the interpreter, and deleting right after ``load()``
+  crashed.
+- One-byte ``bytes`` keys all came back as the last one enumerated. Restoring a
+  one-byte key, ``str`` keys included, also overwrote CPython's shared
+  ``b'\x00'`` constant, so that ``bytes([0])`` changed for the whole process.
+- Looking up or searching for a key containing a NUL byte could crash the
+  interpreter, and the lazy prefix queries and ``find()`` ignored everything
+  after the NUL. Such a key is now simply not found.
+- Deleting from a trie whose keys start with all 255 possible bytes corrupted it.
+- ``save()`` returned ``0`` when the data could not be written, for example on a
+  full disk. It now returns ``-1``.
+- ``open()`` left the trie unusable when the file was shorter than the given
+  ``size``. It is now empty and usable.
+- The README claimed that ``popitem()`` was the only difference from ``dict``,
+  and described the free-threading support and the release process inaccurately.
+  The Japanese README has been reworded throughout.
+
 ## [0.6.3] - 2026-10-16
 
 ### Added
