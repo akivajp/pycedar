@@ -1,12 +1,14 @@
 # pycedar
 
-![version](https://img.shields.io/pypi/v/pycedar.svg)
-![python](https://img.shields.io/pypi/pyversions/pycedar.svg)
-![license](https://img.shields.io/pypi/l/pycedar.svg)
+[![version](https://img.shields.io/pypi/v/pycedar.svg)](https://pypi.org/project/pycedar/)
+[![python](https://img.shields.io/pypi/pyversions/pycedar.svg)](https://pypi.org/project/pycedar/)
+[![tests](https://github.com/akivajp/pycedar/actions/workflows/tests.yml/badge.svg?branch=master)](https://github.com/akivajp/pycedar/actions/workflows/tests.yml)
+[![license](https://img.shields.io/pypi/l/pycedar.svg)](#license)
 
-Python binding of ``cedar`` (implementation of efficiently-updatable double-array trie) using Cython
+A Cython-based Python binding of ``cedar``, an efficiently updatable double-array
+trie: a compact, ``dict``-like mapping from strings to integers with prefix search.
 
-日本語版の README は [README.ja.md](README.ja.md) にあります。
+日本語版の README は [README.ja.md](https://github.com/akivajp/pycedar/blob/master/README.ja.md) にあります。
 
 Official URL of ``cedar``: http://www.tkl.iis.u-tokyo.ac.jp/~ynaga/cedar/
 
@@ -18,12 +20,10 @@ Official URL of ``cedar``: http://www.tkl.iis.u-tokyo.ac.jp/~ynaga/cedar/
 
 The extension is tested with CPython 3.9 through 3.15 on Linux, macOS and
 Windows, including the free-threaded builds of 3.14 and 3.15 (``3.14t``,
-``3.15t``). Wheels cover
-Linux (x86_64, aarch64), macOS (x86_64, arm64) and Windows (AMD64, ARM64).
-The module is
-declared free-threading compatible, so it imports and works on a free-threaded
-interpreter without a ``ModuleNotFoundError``; concurrency across *distinct*
-trie objects is supported (see [Limitations](#limitations)).
+``3.15t``). Wheels cover Linux (x86_64, aarch64), macOS (x86_64, arm64) and
+Windows (AMD64, ARM64). The module is declared free-threading compatible, so
+importing it does not turn the GIL back on; using *distinct* trie objects from
+several threads is supported (see [Limitations](#limitations)).
 
 ## Why a double-array trie?
 
@@ -44,9 +44,9 @@ measured with `benchmarks/bench.py` on CPython 3.13 (Linux, x86_64):
 
 The trade is real and worth stating plainly: a point lookup costs roughly twice
 what a `dict` lookup does (30 ns against 16 ns on the same data; the numbers
-vary by machine). Reach
-for pycedar when the key set is large enough that memory matters, or when you
-need prefix search; reach for a `dict` when you only need point lookups.
+vary by machine). Reach for pycedar when the key set is large enough that memory
+matters, or when you need prefix search; reach for a `dict` when you only need
+point lookups.
 
 Run `python benchmarks/bench.py --help` to reproduce these numbers on your own
 data.
@@ -56,19 +56,21 @@ data.
 ### install from PyPI release
 
 ```shell
-$ pip install --user pycedar
+$ pip install pycedar
 ```
 
 ### install from GitHub master
 
 ```shell
-$ pip install --user https://github.com/akivajp/pycedar/archive/master.zip
+$ pip install https://github.com/akivajp/pycedar/archive/master.zip
 ```
 
 ## Type checking
 
 Type stubs ship as the ``pycedar-stubs`` package (PEP 561). Type checkers and
 IDEs pick them up automatically once pycedar is installed — no extra step.
+Annotate with the key type, as in ``pycedar.dict[str]`` or
+``pycedar.dict[bytes]``.
 
 ## Usage
 
@@ -197,9 +199,19 @@ pickling and copying:
 ('nineteen', 19)
 ```
 
-``popitem()`` returns the lexicographically smallest remaining key, because a
-trie keeps no insertion order — this is the one place ``pycedar.dict``
-intentionally differs from ``dict``.
+#### Differences from the builtin ``dict``
+
+* Keys are enumerated in sorted (byte) order, not insertion order, so
+  ``popitem()`` removes the smallest key rather than the newest one.
+* ``get()`` returns ``-1`` (``base_trie.NO_VALUE``), not ``None``, for a missing
+  key unless you pass a default.
+* ``update(key, delta)`` adds to one key's value; it does not merge mappings.
+* ``keys()``, ``values()`` and ``items()`` are one-shot generators, not views.
+* Values are C ``int`` only, and some keys and values are rejected (see
+  [Limitations](#limitations)).
+
+As with ``dict``, adding or removing keys while iterating raises
+``RuntimeError``; overwriting the value of an existing key is fine.
 
 ### using bytes keys
 
@@ -271,9 +283,9 @@ or when the first hits are all you need:
 ```
 
 The lazy variants return the same triples in the same order as the list
-versions; results are not guaranteed if the trie is modified while iterating.
+versions; adding or removing keys while iterating raises ``RuntimeError``.
 Whether laziness pays depends on how early you stop. Measured with
-``benchmarks/bench.py`` on the 20000-key set from the table above, taking only
+``benchmarks/bench.py`` with its default of 20000 keys, taking only
 the first hit of a 2-character predict costs roughly a tenth of the full list
 (332 ns against 2892 ns per prefix), while draining the whole generator costs
 about 10% more than the list version; the search variants, whose results are
@@ -325,13 +337,13 @@ In addition to the ``base_trie`` members:
 | Method | Description |
 | --- | --- |
 | ``set(key, value)`` | Register ``key`` with ``value``. Returns the stored value. Raises ``KeyError`` for an empty key. |
-| ``update(key, delta=0)`` | Register ``key`` if needed and add ``delta`` to its value. Returns the new value. |
+| ``update(key, delta=0)`` | Register ``key`` if needed and add ``delta`` to its value. Returns the new value. ``OverflowError`` if it does not fit in a C ``int``. |
 | ``erase(key, from_id=0)`` | Remove ``key``. Returns ``0`` on success, ``-1`` if it was not registered. |
 | ``exact_match_search(key, from_id=0)`` | Returns ``(value, length, node_id)``. ``value`` is ``NO_VALUE`` / ``NO_PATH`` when not found. |
 | ``common_prefix_search(key, from_id=0, max_size=-1)`` | Returns a list of ``(key, value, node_id)`` for every key that prefixes ``key``. |
 | ``common_prefix_predict(key, from_id=0, max_size=-1)`` | Returns a list of ``(suffix, value, node_id)`` for every key starting with ``key``. |
-| ``traverse(key, from_id=0, pos=0)`` | Follow ``key`` from ``from_id``. Returns ``(value, node_id, pos)``. |
-| ``suffix(node_id, length=0)`` | Reconstruct the key ending at ``node_id``. |
+| ``traverse(key, from_id=0, pos=0)`` | Follow ``key`` from ``from_id``, starting at byte ``pos`` of ``key``. Returns ``(value, node_id, pos)``. |
+| ``suffix(node_id, length=0)`` | The last ``length`` bytes of the key ending at ``node_id``. |
 
 ``max_size`` caps the number of returned results; ``-1`` means "no limit".
 ``from_id`` scopes the query to a subtree.
@@ -381,6 +393,8 @@ A ``dict``-like façade over a trie. ``pycedar.dict(key_type)`` accepts ``str``
 ``pycedar.dict`` (and the trie classes) support ``pickle``, ``copy.copy()`` and
 ``copy.deepcopy()`` through the same serialized image.
 
+``filepath`` is a ``str`` or a path object such as ``pathlib.Path``.
+
 ``pycedar.__version__`` exposes the installed package version.
 
 ## Limitations
@@ -388,17 +402,28 @@ A ``dict``-like façade over a trie. ``pycedar.dict(key_type)`` accepts ``str``
 ### Concurrent access is safe only across distinct tries
 
 The module is declared free-threading compatible (PEP 703) and works on
-free-threaded CPython 3.14 and 3.15. That covers using *separate* trie objects from
-several threads at once, which the test suite exercises.
+free-threaded CPython 3.14 and 3.15. That covers using *separate* trie objects
+from several threads at once, which the test suite exercises.
 
-It does not make an individual trie thread-safe: concurrent operations on the
-*same* trie race, exactly as they would under the GIL, and can corrupt it.
-Guard a shared trie with a lock as you would any other mutable object.
+It does not make an individual trie thread-safe. On a free-threaded build,
+concurrent operations on the *same* trie race and can corrupt it or crash the
+interpreter, so guard a shared trie with a lock. With the GIL, a single method
+call is not interrupted, but a sequence of calls still needs a lock.
+
+### Nodes and node ids expire when the trie changes
+
+A ``node`` object, or a node id from the low-level API, is a position in cedar's
+arrays. Adding or removing keys, ``clear()``, ``load()`` and ``loads()`` can move
+or free that position, and so can ``save()``, ``dumps()``, pickling and copying,
+which compact the arrays unless ``shrink=False`` is given to the first two. The
+low-level methods do not validate ids: using an expired or made-up one returns
+garbage or crashes. Look the node up again after such a call.
 
 ### Values are C ``int`` sized, and two of them are reserved
 
 Values are stored as C ``int``, so they must fit in ``-2**31 .. 2**31-1``;
-anything larger raises ``OverflowError``.
+anything larger raises ``OverflowError``. So does an ``update()`` whose result
+would not fit, which leaves the stored value unchanged.
 
 ``-1`` and ``-2`` are cedar's sentinels — ``base_trie.NO_VALUE`` and
 ``base_trie.NO_PATH`` — and every writer rejects them:
@@ -413,7 +438,8 @@ ValueError: -1 is reserved and cannot be stored: ...
 
 ``update()`` checks the resulting value rather than the delta, because a
 perfectly ordinary delta can still land on a sentinel. When it does, the delta
-is rolled back and the stored value is left untouched:
+is rolled back and the stored value is left untouched. (If ``update()`` had just
+created the key, the key stays registered with the value ``0``.)
 
 ```python
 >>> limited['counter'] = 1
@@ -446,6 +472,8 @@ Traceback (most recent call last):
 ValueError: key contains a NUL byte, ...
 ```
 
+Looking one up is allowed and simply finds nothing.
+
 Before 0.4.0 the write was accepted, and it did more than read back wrong:
 inserting such a key and then inserting one that shared its prefix corrupted
 memory and crashed the interpreter.
@@ -464,13 +492,14 @@ portable between machines of the same platform and integrity is not verified.
 ### I/O failures are reported through return codes
 
 ``save()`` / ``load()`` / ``open()`` return ``0`` on success and ``-1`` on
-failure instead of raising; check the return value.
+failure instead of raising; check the return value. A failed ``save()``, on a
+full disk for example, can leave an incomplete file behind.
 
 Running out of memory is the exception to that rule: ``save()`` and ``load()``
 raise ``MemoryError`` rather than returning ``-1``. A failed ``load()`` leaves
 the trie **empty**, because the previous contents are released before the new
 ones are allocated. The instance stays valid and can be reused. See
-[``pycedar/core/cedar/README.md``](pycedar/core/cedar/README.md).
+[``pycedar/core/cedar/README.md``](https://github.com/akivajp/pycedar/blob/master/pycedar/core/cedar/README.md).
 
 ## Development
 
@@ -504,29 +533,30 @@ otherwise. ``--help`` lists the knobs.
 
 ## Releasing
 
-The version lives in a single place, [``pycedar/VERSION``](pycedar/VERSION).
+The version lives in a single place, [``pycedar/VERSION``](https://github.com/akivajp/pycedar/blob/master/pycedar/VERSION).
 
 1. Update ``pycedar/VERSION`` and ``CHANGELOG.md``.
 2. Commit and push to ``master``.
 3. Push a matching tag, e.g. ``git tag v0.2.0 && git push origin v0.2.0``.
 
-The [release workflow](.github/workflows/release.yml) verifies that the tag
-matches ``pycedar/VERSION``, builds the sdist and the Linux/macOS wheels with
-``cibuildwheel``, and publishes them to PyPI via Trusted Publishing.
+The [release workflow](https://github.com/akivajp/pycedar/blob/master/.github/workflows/release.yml) verifies that the tag
+matches ``pycedar/VERSION``, builds the sdist and the Linux, macOS and Windows
+wheels (the latter with ``cibuildwheel``), publishes them to PyPI via Trusted
+Publishing, and creates the GitHub release.
 
 ## License
 
-pycedar is distributed under the same terms as ``cedar`` itself: GPLv2,
-LGPLv2.1 and BSD-2-Clause. See the license files bundled under
-[``pycedar/core/cedar/``](pycedar/core/cedar/).
+pycedar is distributed under the same terms as ``cedar`` itself: your choice of
+GPLv2, LGPLv2.1 or BSD-2-Clause. See the license files bundled under
+[``pycedar/core/cedar/``](https://github.com/akivajp/pycedar/tree/master/pycedar/core/cedar).
 
 ## Credits
 
 ``cedar`` is written by Naoki Yoshinaga. The copy vendored under
 ``pycedar/core/cedar/`` carries local modifications.
-[``pycedar/core/cedar/README.md``](pycedar/core/cedar/README.md) records what
+[``pycedar/core/cedar/README.md``](https://github.com/akivajp/pycedar/blob/master/pycedar/core/cedar/README.md) records what
 was changed and why, why the 2022 upstream tarball was deliberately not
 re-vendored, and what has to be re-applied if anyone syncs with a newer
 release.
 
-See [CHANGELOG.md](CHANGELOG.md) for the list of contributors to each release.
+See [CHANGELOG.md](https://github.com/akivajp/pycedar/blob/master/CHANGELOG.md) for the list of contributors to each release.
