@@ -8,6 +8,8 @@ import pickle
 import random
 import string
 import tempfile
+from decimal import Decimal
+from fractions import Fraction
 
 import pytest
 
@@ -1040,6 +1042,69 @@ def test_deleting_right_after_load(tmp_path, read_first):
         del source[key]
     loaded['added'] = source['added'] = 1
     assert dict(loaded.items()) == source
+
+
+class _Index:
+    """An integer-like type, as those of NumPy. (NumPy の整数のような型)"""
+
+    def __init__(self, value):
+        self.value = value
+
+    def __index__(self):
+        return self.value
+
+
+class _NumpyBool:
+    """NumPy's bool: no __index__, but __int__ and a dtype of kind 'b'.
+
+    (NumPy の bool と同じく、__index__ が無く、__int__ と種別 'b' の dtype を持つ)
+    """
+
+    class dtype:
+        kind = 'b'
+
+    def __bool__(self):
+        return True
+
+    def __int__(self):
+        return 1
+
+
+@pytest.mark.parametrize('value', [1.5, 3.0, float('nan'), Decimal('1.5'),
+                                   Fraction(3, 2), '1', None])
+def test_values_that_are_not_integers_are_rejected(value):
+    """Floats used to be truncated without a word. (黙って切り捨てられていた)"""
+    d = pycedar.dict()
+    d['key'] = 7
+    for write in (d.__setitem__, d.set, d.setdefault, d.update,
+                  d.trie.set, d.trie.update):
+        for key in ('key', 'new'):
+            with pytest.raises(TypeError, match='must be an integer, not'):
+                write(key, value)
+    for trie in (pycedar.bytes_trie(), pycedar.unicode_trie()):
+        key = b'key' if isinstance(trie, pycedar.bytes_trie) else 'key'
+        for write in (trie.set, trie.update):
+            with pytest.raises(TypeError, match='must be an integer, not'):
+                write(key, value)
+        assert trie.num_keys() == 0
+    assert dict(d.items()) == {'key': 7}
+
+
+@pytest.mark.parametrize('value, expected', [
+    (True, 1), (False, 0), (_Index(5), 5), (_NumpyBool(), 1),
+])
+def test_integer_like_values_are_accepted(value, expected):
+    d = pycedar.dict()
+    d['item'] = value
+    d.set('set', value)
+    d.setdefault('default', value)
+    d.update('update', value)
+    assert dict(d.items()) == dict.fromkeys(['default', 'item', 'set', 'update'], expected)
+    with pytest.raises(OverflowError):
+        d['item'] = _Index(2 ** 31)
+    with pytest.raises(ValueError):
+        d['item'] = _Index(-1)
+    assert d['item'] == expected
 
 
 def test_update_reports_overflow_and_keeps_the_value():
