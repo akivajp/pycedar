@@ -1,0 +1,14 @@
+pycedar is distributed under the same terms as cedar, the library it binds
+and bundles. You may use it under any one of the following licenses, at your
+choice:
+
+  - GNU General Public License, version 2
+    pycedar/core/cedar/GPL
+  - GNU Lesser General Public License, version 2.1
+    pycedar/core/cedar/LGPL
+  - BSD 2-Clause License
+    pycedar/core/cedar/BSD
+
+SPDX-License-Identifier: GPL-2.0-only OR LGPL-2.1-only OR BSD-2-Clause
+
+cedar is copyrighted by Naoki Yoshinaga; see pycedar/core/cedar/COPYING.

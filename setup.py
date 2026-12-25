@@ -88,6 +88,7 @@ setup(
         'pycedar-stubs': ['__init__.pyi'],
     },
     license_files=[
+        'LICENSE',
         'pycedar/core/cedar/BSD',
         'pycedar/core/cedar/COPYING',
         'pycedar/core/cedar/GPL',
@@ -100,7 +101,9 @@ setup(
     url='https://github.com/akivajp/pycedar',
     author='Akiva Miura',
     author_email='akiva.miura@gmail.com',
-    license='GPLv2, LGPLv2.1 and BSD-2-Clause',
+    # Any one of the three, as in cedar itself (PEP 639 license expression).
+    # (cedar 本体と同じく、3つのうちいずれかを選べる)
+    license_expression='GPL-2.0-only OR LGPL-2.1-only OR BSD-2-Clause',
     project_urls={
         'Source': 'https://github.com/akivajp/pycedar',
         'Changelog': 'https://github.com/akivajp/pycedar/blob/master/CHANGELOG.md',

@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The package metadata states the license as an SPDX expression,
+  ``GPL-2.0-only OR LGPL-2.1-only OR BSD-2-Clause``. The old text joined the
+  three with "and", although you may choose any one of them, as the README and
+  ``cedar`` itself say.
+
+### Added
+
+- A ``LICENSE`` file at the top of the repository.
+
 ## [0.6.4] - 2026-12-23
 
 ### Added
