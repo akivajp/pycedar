@@ -9,6 +9,7 @@ Python binding of cedar (implementation of efficiently-updatable double-array tr
 import sys
 from os import fsencode as _fsencode
 from types import GenericAlias as _GenericAlias
+import copyreg as _copyreg
 
 # stl classes
 from libc.stdlib cimport free
@@ -305,7 +306,7 @@ cdef class base_trie:
         # that the specialized subclasses round trip as themselves.
         # (直列化イメージ経由で pickle 化する。特殊化クラスがそのまま復元されるよう
         #  クラスオブジェクトを明示的に渡す)
-        return (_trie_from_image, (self.__class__, self.dumps()))
+        return _with_state(self, _trie_from_image, (self.__class__, self.dumps()))
 
     ### lazy variants of the prefix queries (前方一致クエリの遅延版)
     # Implemented once here and inherited by every specialization; the key
@@ -951,6 +952,30 @@ cdef class node:
 # (__reduce__ から参照される。cdef クラスでは実現できない値渡しセマンティクスに
 #  なるのを避けるため、モジュールレベル関数として置く)
 
+cdef object _instance_state(object obj):
+    """Return the attributes a subclass added, as ``object.__reduce_ex__`` does.
+
+    (サブクラスが加えた属性を、object.__reduce_ex__ と同じ形で返す)
+    """
+    getstate = getattr(obj, '__getstate__', None)
+    if getstate is not None:
+        # object has one since Python 3.11. (Python 3.11 からは object にもある)
+        return getstate()
+    state = getattr(obj, '__dict__', None) or None
+    slots = {name: getattr(obj, name)
+             for name in _copyreg._slotnames(type(obj)) if hasattr(obj, name)}
+    return (state, slots) if slots else state
+
+
+cdef tuple _with_state(object obj, object rebuild, tuple args):
+    """Build the result of ``__reduce__``, leaving out an empty state.
+
+    (__reduce__ の戻り値を組み立てる。属性が無ければ状態を省く)
+    """
+    state = _instance_state(obj)
+    return (rebuild, args) if state is None else (rebuild, args, state)
+
+
 def _trie_from_image(type cls, bytes image):
     """Rebuild a trie from a serialized image (pickle support).
     (直列化イメージからトライを復元する。pickle 対応用)"""
@@ -960,10 +985,17 @@ def _trie_from_image(type cls, bytes image):
     return t
 
 
-def _dict_from_image(type key_type, bytes image):
+def _dict_from_image(type key_type, bytes image, type cls=dict):
     """Rebuild a pycedar.dict from a serialized image (pickle support).
-    (直列化イメージから pycedar.dict を復元する。pickle 対応用)"""
-    d = dict(key_type)
+
+    Pickles written up to 0.6.4 do not name the class. ``__init__`` and
+    ``__new__`` of a subclass are not called, since their arguments are unknown.
+    (直列化イメージから pycedar.dict を復元する。pickle 対応用。0.6.4 までの
+     pickle にはクラスの指定が無い。サブクラスの __init__ と __new__ は、引数が
+     分からないため呼ばない)"""
+    if not issubclass(cls, dict):
+        raise TypeError("%s is not a subclass of pycedar.dict" % cls.__name__)
+    d = dict.__new__(cls, key_type)
     if d.loads(image) < 0:
         raise ValueError("invalid pycedar image data")
     return d
@@ -1242,7 +1274,12 @@ cdef class dict:
         # the rebuilt dict enforces the same key type.
         # (直列化イメージ経由で pickle 化する。キー型も渡し、復元後に同じ型検査が
         #  働くようにする)
-        return (_dict_from_image, (self.type, self.dumps()))
+        if type(self) is dict:
+            # Leaves out the class, so that older versions can read it.
+            # (クラスを省き、古い版でも読めるようにする)
+            return (_dict_from_image, (self.type, self.dumps()))
+        return _with_state(self, _dict_from_image,
+                           (self.type, self.dumps(), self.__class__))
 
     def __repr__(self):
         """Dict-like repr, capped to keep huge tries readable.

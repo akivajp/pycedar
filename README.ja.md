@@ -386,7 +386,20 @@ Python 3 では ``unicode`` は ``str`` と同じなので、``unicode_trie`` �
 | ``loads(data)`` | ``dumps()`` や ``save()`` のデータで中身を置き換える。``bytes``、``bytearray``、``memoryview`` などを渡せる。``0`` / ``-1`` を返す。 |
 
 ``pycedar.dict`` とトライクラスは ``pickle``、``copy.copy()``、``copy.deepcopy()`` に対応して
-います。内部では ``dumps()`` と同じ形式を使います。
+います。内部では ``dumps()`` と同じ形式を使います。サブクラスの型と属性も復元します。
+属性は pickle できるものに限ります。``pycedar.dict`` のサブクラスの ``__init__`` は、
+復元のときには呼ばれません。0.6.4 までは、サブクラスも属性の無い ``pycedar.dict`` として
+復元されていました。その動作に戻すには、次のように書きます。
+
+```python
+>>> class Bare(pycedar.dict):
+...     def __reduce__(self):
+...         plain = pycedar.dict(self.type)
+...         plain.loads(self.dumps())
+...         return plain.__reduce__()
+>>> type(copy.copy(Bare())) is pycedar.dict
+True
+```
 
 ``filepath`` には ``str`` のほか、``pathlib.Path`` などのパスオブジェクトを渡せます。
 

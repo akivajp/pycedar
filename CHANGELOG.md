@@ -42,6 +42,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   such as the one ``traverse()`` returns for a prefix.
 - ``next()`` from such a position could skip keys, return unrelated ones or read
   out of bounds. It now goes on to the first key below the position.
+- **Behavior change**: pickling or copying an instance of a ``pycedar.dict``
+  subclass keeps its type and attributes; it used to come back as a bare
+  ``pycedar.dict``. Subclasses of the trie classes, which already kept their
+  type, now keep their attributes too. The class and the attributes must
+  therefore be picklable themselves. Existing pickles load as before, and those
+  of ``pycedar.dict`` itself are unchanged; 0.6.4 and earlier cannot read the
+  new pickles of its subclasses. The README shows how to keep the old behavior.
 
 ## [0.6.4] - 2026-12-23
 
