@@ -25,6 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   behind, and the next lookup crashed the interpreter. Such an image is now
   refused with ``-1`` (``ValueError`` when unpickling). ``loads()`` also keeps
   the current contents when it runs out of memory while copying the image.
+- Adding keys whose stored suffixes exceed 2 GiB in total could write out of
+  bounds, or raise ``MemoryError`` at 1 GiB and leave a broken entry behind. It
+  now raises ``MemoryError`` at 2 GiB and leaves the trie unchanged.
 
 ## [0.6.4] - 2026-12-23
 

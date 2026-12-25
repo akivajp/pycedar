@@ -203,6 +203,13 @@ namespace cedar {
       if (! len && ! from)
         //_err (__FILE__, __LINE__, "failed to insert zero-length key\n");
         throw std::runtime_error("failed to insert zero-length key\n");
+      // pycedar: offsets into the tail are ints. Refuse a key that would take it
+      // past INT_MAX before anything is changed; the sums below would overflow
+      // and the key would be written out of bounds.
+      // (tail の位置は int。INT_MAX を超えるキーは、何も変えないうちに拒否する。
+      //  そのままでは下の加算が桁あふれし、範囲外に書き込む)
+      if (len >= static_cast <size_t> (INT_MAX) - sizeof (value_type) - static_cast <size_t> (*_length))
+        throw std::bad_alloc ();
 #ifndef USE_FAST_LOAD
       if (! _ninfo || ! _block) restore ();
 #endif
@@ -285,7 +292,9 @@ namespace cedar {
         _quota += needed > *_length || needed > MAX_ALLOC_SIZE ? needed :
                   (*_length >= MAX_ALLOC_SIZE ? MAX_ALLOC_SIZE : *_length);
 #else
-        _quota += _quota >= needed ? _quota : needed;
+        // pycedar: doubling must not overflow either (倍増でも桁あふれさせない)
+        _quota = _quota > INT_MAX / 2 || needed > INT_MAX - _quota ? INT_MAX
+               : _quota + (_quota >= needed ? _quota : needed);
 #endif
         _realloc_array (_tail, _quota, *_length);
       }
