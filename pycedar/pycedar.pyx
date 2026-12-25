@@ -286,7 +286,8 @@ cdef class base_trie:
          bytes, bytearray, memoryview 等の1次元 C 連続バッファを受け付ける。
          save()/load() の慣習に合わせ、成功時 0、不正入力時 -1 を返す。load() と
          異なり、不正なイメージは現在の中身に触れる前に拒否されるため中身は
-         保持される。イメージを写すときの確保失敗 (MemoryError) でも同じ。バッファはコピーされるため、呼び出し後すぐ解放してよい)
+         保持される。イメージを写すときの確保失敗 (MemoryError) でも同じ。
+         バッファはコピーされるため、呼び出し後すぐ解放してよい)
         """
         cdef const unsigned char[::1] view = data
         if view.shape[0] == 0:

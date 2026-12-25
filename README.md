@@ -417,7 +417,8 @@ arrays. Adding or removing keys, ``clear()``, ``load()`` and ``loads()`` can mov
 or free that position, and so can ``save()``, ``dumps()``, pickling and copying,
 which compact the arrays unless ``shrink=False`` is given to the first two. The
 methods raise ``ValueError`` for an id that is not in use, but an expired id may
-have been taken over by another key, in which case the result is wrong. Look the node up again after such a call.
+have been taken over by another key, in which case the result is wrong. Look the
+node up again after such a call.
 
 ### Values are C ``int`` sized, and two of them are reserved
 

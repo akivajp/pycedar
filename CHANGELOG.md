@@ -25,11 +25,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   behind, and the next lookup crashed the interpreter. Such an image is now
   refused with ``-1`` (``ValueError`` when unpickling). ``loads()`` also keeps
   the current contents when it runs out of memory while copying the image.
+  This includes files whose contents 0.6.3 and earlier had already corrupted
+  (by deleting keys while all 255 possible first bytes were in use); 0.6.4 still
+  opens those, to recover what is left in them.
 - Adding keys whose stored suffixes exceed 2 GiB in total could write out of
   bounds, or raise ``MemoryError`` at 1 GiB and leave a broken entry behind. It
   now raises ``MemoryError`` at 2 GiB and leaves the trie unchanged.
 - The memory of a dropped trie was not released until the garbage collector ran,
-  so a loop that loads large tries one after another kept growing.
+  so a loop that loads large tries one after another kept growing. ``trie.root``
+  is now a new ``node`` on each access.
 - Any call after ``clear(reuse=False)`` crashed the interpreter. The trie is now
   empty and usable, as with ``clear()``.
 - Using an expired or made-up node or node id could crash the interpreter. It

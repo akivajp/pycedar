@@ -8,9 +8,8 @@
 // fifth is in dump(), which pycedar never reaches. open() also closes the file
 // on its early returns, which upstream does not. _find(), erase(),
 // _restore_block(), _push_enode(), update(), suffix(), next(), save() and open()
-// also carry bug fixes that
-// upstream lacks, each marked with a "pycedar:" comment. _consult(), the clear()
-// layout and the STATIC_ASSERT pragmas are synced with upstream revision 1916
+// also carry bug fixes that upstream lacks, each marked with a "pycedar:"
+// comment. _consult(), the clear() layout and the STATIC_ASSERT pragmas are synced with upstream revision 1916
 // (2017-07-12). cedar-2022-03-18 ships that same revision, so there is nothing
 // newer to pick up.
 //
