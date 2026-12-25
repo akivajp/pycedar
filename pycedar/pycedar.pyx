@@ -45,6 +45,7 @@ cdef extern from "Python.h":
     char* PyBytes_AS_STRING(object o)
     Py_ssize_t PyBytes_GET_SIZE(object o)
     object PyBytes_FromStringAndSize(const char* v, Py_ssize_t len)
+    object PyNumber_Index(object o)
     int PyBytes_AsStringAndSize(object o, char** buf, Py_ssize_t* length) except -1
 
 cdef extern from "limits.h":
@@ -139,6 +140,29 @@ cdef unicode to_unicode(object s):
         return bytes_to_unicode(s)
     else:
         raise TypeError("expected str, bytes or unicode, but given: %s" % type(s).__name__)
+
+
+cdef int value_to_int(object value) except? -1:
+    """Convert a value or delta to a C int without losing a fraction.
+    (値や差分を、小数部を黙って捨てずに C の int に変換する)
+
+    A C ``int`` argument would call ``__int__``, which truncates floats. Only
+    integers and types with ``__index__`` are accepted. NumPy's bool is handled
+    apart, because its ``__index__`` is deprecated or missing, depending on the
+    version.
+    (引数を C の int で受けると __int__ が呼ばれ、浮動小数点数が切り捨てられる。
+     整数と __index__ を持つ型だけを受け付ける。NumPy の bool は、版によって
+     __index__ が非推奨または存在しないため、別に扱う)
+    """
+    if isinstance(value, int):
+        return value
+    if getattr(getattr(value, 'dtype', None), 'kind', None) == 'b':
+        return int(value)
+    if not hasattr(value, '__index__'):
+        raise TypeError(
+            "the value must be an integer, not %s; convert it with int() "
+            "to drop the fraction" % type(value).__name__)
+    return PyNumber_Index(value)
 
 
 cdef bytes path_to_bytes(object filepath):
@@ -369,7 +393,7 @@ cdef class base_trie:
     cpdef (int, size_t, npos_t) exact_match_search(self, object key, npos_t from_id=0):
         raise NotImplementedError("use one of the specialized trie classes")
 
-    cpdef int set(self, object key, int value) except *:
+    cpdef int set(self, object key, object value) except *:
         raise NotImplementedError("use one of the specialized trie classes")
 
     cpdef object suffix(self, npos_t node_id, size_t length=0):
@@ -378,7 +402,7 @@ cdef class base_trie:
     cpdef (int,npos_t,size_t) traverse(self, object key, npos_t from_id=0, size_t pos=0):
         raise NotImplementedError("use one of the specialized trie classes")
 
-    cpdef int update(self, object key, int delta=0):
+    cpdef int update(self, object key, object delta=0):
         raise NotImplementedError("use one of the specialized trie classes")
 
 ### key borrowing
@@ -765,10 +789,10 @@ cdef class bytes_trie(base_trie):
         cdef const char* buf = key_as_bytes(key, &keylen)
         return exact_match_search(self, buf, <size_t>keylen, from_id)
 
-    cpdef int set(self, object key, int value) except *:
+    cpdef int set(self, object key, object value) except *:
         cdef Py_ssize_t keylen
         cdef const char* buf = key_as_bytes(key, &keylen)
-        return set(self, buf, <size_t>keylen, value)
+        return set(self, buf, <size_t>keylen, value_to_int(value))
 
     cpdef object suffix(self, npos_t node_id, size_t length=0):
         return suffix(self, node_id, length)
@@ -778,10 +802,10 @@ cdef class bytes_trie(base_trie):
         cdef const char* buf = key_as_bytes(key, &keylen)
         return traverse(self, buf, <size_t>keylen, from_id, pos)
 
-    cpdef int update(self, object key, int delta=0):
+    cpdef int update(self, object key, object delta=0):
         cdef Py_ssize_t keylen
         cdef const char* buf = key_as_bytes(key, &keylen)
-        return update(self, buf, <size_t>keylen, delta)
+        return update(self, buf, <size_t>keylen, value_to_int(delta))
 
 cdef class str_trie(base_trie):
     '''specialized trie class using python standard str'''
@@ -809,10 +833,10 @@ cdef class str_trie(base_trie):
         cdef const char* buf = key_as_utf8(key, &keylen)
         return exact_match_search(self, buf, <size_t>keylen, from_id)
 
-    cpdef int set(self, object key, int value) except *:
+    cpdef int set(self, object key, object value) except *:
         cdef Py_ssize_t keylen
         cdef const char* buf = key_as_utf8(key, &keylen)
-        return set(self, buf, <size_t>keylen, value)
+        return set(self, buf, <size_t>keylen, value_to_int(value))
 
     cpdef object suffix(self, npos_t node_id, size_t length=0):
         return bytes_to_str( suffix(self, node_id, length) )
@@ -822,10 +846,10 @@ cdef class str_trie(base_trie):
         cdef const char* buf = key_as_utf8(key, &keylen)
         return traverse(self, buf, <size_t>keylen, from_id, pos)
 
-    cpdef int update(self, object key, int delta=0):
+    cpdef int update(self, object key, object delta=0):
         cdef Py_ssize_t keylen
         cdef const char* buf = key_as_utf8(key, &keylen)
-        return update(self, buf, <size_t>keylen, delta)
+        return update(self, buf, <size_t>keylen, value_to_int(delta))
 
 cdef class unicode_trie(base_trie):
     '''specialized trie class using python unicode string'''
@@ -853,10 +877,10 @@ cdef class unicode_trie(base_trie):
         cdef const char* buf = key_as_utf8(key, &keylen)
         return exact_match_search(self, buf, <size_t>keylen, from_id)
 
-    cpdef int set(self, object key, int value) except *:
+    cpdef int set(self, object key, object value) except *:
         cdef Py_ssize_t keylen
         cdef const char* buf = key_as_utf8(key, &keylen)
-        return set(self, buf, <size_t>keylen, value)
+        return set(self, buf, <size_t>keylen, value_to_int(value))
 
     cpdef object suffix(self, npos_t node_id, size_t length=0):
         return bytes_to_unicode( suffix(self, node_id, length) )
@@ -866,10 +890,10 @@ cdef class unicode_trie(base_trie):
         cdef const char* buf = key_as_utf8(key, &keylen)
         return traverse(self, buf, <size_t>keylen, from_id, pos)
 
-    cpdef int update(self, object key, int delta=0):
+    cpdef int update(self, object key, object delta=0):
         cdef Py_ssize_t keylen
         cdef const char* buf = key_as_utf8(key, &keylen)
-        return update(self, buf, <size_t>keylen, delta)
+        return update(self, buf, <size_t>keylen, value_to_int(delta))
 
 ### utility classes
 
@@ -1133,7 +1157,7 @@ cdef class dict:
         """
         return self.trie.loads(data)
 
-    cpdef int set(self, object key, int value) except *:
+    cpdef int set(self, object key, object value) except *:
         """
         set value associating with `key` string
         :param key: key string
@@ -1141,7 +1165,7 @@ cdef class dict:
         """
         return self.trie.set(key, value)
 
-    cpdef int setdefault(self, object key, int value=0) except *:
+    cpdef int setdefault(self, object key, object value=0) except *:
         """
         if `key` string is not found, set associating int value
         :param key:  key string
@@ -1149,12 +1173,16 @@ cdef class dict:
         :return: if `key` string is not found, return new int value, otherwise existing int value
         """
         cdef int result
+        # Checked even when the key exists, so that a wrong type does not go
+        # unnoticed until the first missing key.
+        # (キーが既にあっても検査する。型の誤りに早く気づけるようにするため)
+        cdef int converted = value_to_int(value)
         result = self._value(key)
         if result == _NO_VALUE or result == _NO_PATH:
-            result = self.set(key, value)
+            result = self.set(key, converted)
         return result
 
-    cpdef int update(self, object key, int delta=0):
+    cpdef int update(self, object key, object delta=0):
         """
         register `key` string and update associating value with delta (adding to existing value)
         :param key: key string
@@ -1234,7 +1262,7 @@ cdef class dict:
             raise KeyError(key)
         return value
 
-    def __setitem__(self, key, int value):
+    def __setitem__(self, key, value):
         self.trie.set(key, value)
 
     def __reduce__(self):

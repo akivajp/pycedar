@@ -13,6 +13,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ``GPL-2.0-only OR LGPL-2.1-only OR BSD-2-Clause``. The old text joined the
   three with "and", although you may choose any one of them, as the README and
   ``cedar`` itself say.
+- **Behavior change**: storing a value that is not an integer, such as
+  ``d['key'] = 1.5``, raises ``TypeError``. The fraction used to be dropped
+  without a word. This applies to ``d[key] = value``, ``set()``,
+  ``setdefault()`` and the delta of ``update()``, and also to floats without a
+  fraction such as ``3.0``. ``int``, ``bool``, NumPy integers and other types
+  with ``__index__`` are accepted as before. To drop the fraction as before,
+  convert the value with ``int()``.
 
 ### Added
 
