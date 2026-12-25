@@ -6,8 +6,13 @@ Python binding of cedar (implementation of efficiently-updatable double-array tr
 """
 
 # system library
+import errno as _errno
+import os as _os
+import stat as _stat
 import sys
+from binascii import hexlify as _hexlify
 from os import fsencode as _fsencode
+from shutil import copystat as _copystat
 from types import GenericAlias as _GenericAlias
 
 # stl classes
@@ -155,6 +160,96 @@ cdef bytes path_to_bytes(object filepath):
     return encoded
 
 
+### saving through a temporary file
+# Only the modes that rewrite the file from scratch can go through a temporary
+# one. Appending ('ab'), updating in place ('r+b') and the exclusive creation of
+# some C libraries ('wbx') depend on the file itself.
+# (一時ファイルを経由できるのは、ファイルを最初から書き直すモードだけ。追記・
+#  その場での更新・一部の C ライブラリの排他的な作成は、対象のファイル自体に依存する)
+_REWRITING_MODES = ('w', 'wb', 'w+', 'wb+', 'w+b')
+
+# After these errors, writing to the file directly would only lose its contents.
+# After any other one, such as a read-only directory, a bind mounted file, or a
+# file that another program has open on Windows, it may still work.
+# (このエラーの後に直接書いても、元の中身を失うだけになる。それ以外は、直接なら
+#  書ける場合がある。書き込めないディレクトリ、バインドマウントされたファイル、
+#  Windows でほかのプログラムが開いているファイルなど)
+_STORAGE_ERRORS = (_errno.ENOSPC, _errno.EDQUOT, _errno.EIO)
+
+
+def _replaceable_target(bytes path, str mode):
+    """Return ``(target, status)`` when ``path`` can be saved by replacing it.
+
+    ``target`` is ``path`` with symbolic links resolved, so that a link keeps
+    pointing to the file it names, and ``status`` is the ``stat`` result, or
+    ``None`` for a new file. Returns ``None`` when the file has to be written
+    directly.
+    (置き換えで保存できるなら (対象, stat の結果) を返す。リンクを保つため、対象は
+     リンクを辿った先。新しいファイルなら stat は None。直接書くしかなければ
+     None を返す)
+    """
+    cdef bytes target = path
+    if mode not in _REWRITING_MODES:
+        return None
+    if _os.path.islink(path):
+        target = _os.path.realpath(path)
+    if sys.platform == 'win32' and not target.isascii():
+        # fopen() reads the name in the ANSI code page there, so the os module
+        # would look at another file.
+        # (fopen() は名前を ANSI コードページとして読むため、os モジュールが見る
+        #  ファイルと食い違う)
+        return None
+    try:
+        status = _os.stat(path)
+    except FileNotFoundError:
+        return target, None
+    if not _stat.S_ISREG(status.st_mode) or status.st_nlink > 1:
+        # A device or a pipe, or a file with other hard links, which would keep
+        # the old contents.
+        # (デバイスやパイプ。またはハードリンクがあり、置き換えると別の名前の側に
+        #  古い中身が残るファイル)
+        return None
+    if target != path and not _os.path.samestat(status, _os.stat(target)):
+        # /proc/self/fd/N of a deleted file, for example. (削除済みのファイルなど)
+        return None
+    # Replacing needs no write permission on the file itself, so a read-only
+    # file has to be noticed here.
+    # (置き換えにはファイル自体の書き込み権限が不要なため、読み取り専用の
+    #  ファイルにはここで気づく必要がある)
+    _os.close(_os.open(target, _os.O_WRONLY))
+    return target, status
+
+
+def _create_beside(bytes target, status):
+    """Create an empty file next to ``target`` with its owner and permissions.
+
+    (対象と同じディレクトリに、所有者と権限をそろえた空のファイルを作る)
+    """
+    # The name does not contain that of the target, which may already be as long
+    # as the file system allows.
+    # (対象の名前は長さの上限に達していることがあるため、含めない)
+    cdef bytes temporary = _os.path.join(
+        _os.path.dirname(target),
+        b'.pycedar-' + _hexlify(_os.urandom(8)) + b'.tmp')
+    # 0o666 is what fopen() uses; the umask applies to both.
+    # (fopen() と同じ 0o666。どちらにも umask が効く)
+    _os.close(_os.open(temporary, _os.O_WRONLY | _os.O_CREAT | _os.O_EXCL, 0o666))
+    if status is not None:
+        try:
+            if hasattr(_os, 'chown'):
+                created = _os.stat(temporary)
+                if (created.st_uid, created.st_gid) != (status.st_uid, status.st_gid):
+                    _os.chown(temporary, status.st_uid, status.st_gid)
+            # Includes the extended attributes, which hold ACLs on Linux. The
+            # times are set again by the writing that follows.
+            # (Linux の ACL を持つ拡張属性も写す。時刻は、続く書き込みで更新される)
+            _copystat(target, temporary)
+        except BaseException:
+            _os.unlink(temporary)
+            raise
+    return temporary
+
+
 cdef class base_trie:
     """
     base trie class
@@ -231,7 +326,48 @@ cdef class base_trie:
         return self.obj.open(path, str_to_bytes(mode), offset, size)
 
     cpdef int save(self, object filepath, str mode = 'wb', bool shrink = True):
-        return self.obj.save(path_to_bytes(filepath), str_to_bytes(mode), self._may_shrink(shrink))
+        """Write the trie image to a file. (トライをファイルに保存する)
+
+        Returns ``0`` on success and ``-1`` on failure. The image is written to
+        a temporary file in the same directory, which then replaces
+        ``filepath``, so a failure keeps the previous file. The file is written
+        directly, as before, where a replacement would change more than its
+        contents or is not possible; see the README.
+        (成功で 0、失敗で -1 を返す。同じディレクトリの一時ファイルに書いてから
+         置き換えるので、失敗しても前のファイルが残る。置き換えると中身以外も
+         変わる場合や、置き換えられない場合は直接書く。詳細は README を参照)
+        """
+        cdef bytes path = path_to_bytes(filepath)
+        cdef bytes c_mode = str_to_bytes(mode)
+        cdef bytes temporary
+        cdef bool may_shrink = self._may_shrink(shrink)
+        try:
+            found = _replaceable_target(path, mode)
+            if found is None:
+                return self.obj.save(path, c_mode, may_shrink)
+            target, status = found
+            temporary = _create_beside(target, status)
+        except OSError as e:
+            if e.errno in _STORAGE_ERRORS:
+                return -1
+            return self.obj.save(path, c_mode, may_shrink)
+        try:
+            if self.obj.save(temporary, c_mode, may_shrink) != 0:
+                return -1
+            try:
+                _os.replace(temporary, target)
+            except OSError as e:
+                if e.errno in _STORAGE_ERRORS:
+                    return -1
+                return self.obj.save(path, c_mode, may_shrink)
+            temporary = None
+            return 0
+        finally:
+            if temporary is not None:
+                try:
+                    _os.unlink(temporary)
+                except OSError:
+                    pass
 
     cdef bool _may_shrink(self, bool shrink):
         """Skip the shrinking while a generator is walking the trie.
