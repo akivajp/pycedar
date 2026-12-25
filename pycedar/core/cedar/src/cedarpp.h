@@ -7,7 +7,8 @@
 // failures throw std::bad_alloc, which reaches Python as MemoryError -- and the
 // fifth is in dump(), which pycedar never reaches. open() also closes the file
 // on its early returns, which upstream does not. _find(), erase(),
-// _restore_block(), _push_enode(), save() and open() also carry bug fixes that
+// _restore_block(), _push_enode(), update(), suffix(), next(), save() and open()
+// also carry bug fixes that
 // upstream lacks, each marked with a "pycedar:" comment. _consult(), the clear()
 // layout and the STATIC_ASSERT pragmas are synced with upstream revision 1916
 // (2017-07-12). cedar-2022-03-18 ships that same revision, so there is nothing
@@ -170,19 +171,44 @@ namespace cedar {
       }
       return num;
     }
-    void suffix (char* key, size_t len, npos_t to) const {
+    // pycedar: whether an id given from outside is a position in use, so that
+    // following it stays inside the arrays. An expired id may have been reused by
+    // another key, which cannot be told apart.
+    // (外から渡された ID が使用中の位置かを調べる。失効した ID が別のキーに
+    //  再利用されている場合は区別できない)
+    bool valid_position (const npos_t from) const {
+      const size_t to = static_cast <size_t> (from & TAIL_OFFSET_MASK);
+      const size_t offset = static_cast <size_t> (from >> 32);
+      if (to >= static_cast <size_t> (_size)) return false;
+      const node& n = _array[to];
+      if (to && (n.check < 0 || _array[n.check].base == static_cast <int> (to)))
+        return false; // empty, or holds a value (空きノードか値ノード)
+      if (! offset) return true;
+      if (n.base >= 0) return false;
+      const size_t begin_ = static_cast <size_t> (-n.base);
+      return offset >= begin_ && offset < length () &&
+        ! std::memchr (&_tail[begin_], 0, offset - begin_);
+    }
+    // pycedar: returns false when the key is shorter than len, instead of
+    // climbing above the root. Upstream also took a position in the middle of a
+    // tail entry for its end.
+    // (キーが len より短ければ、根より上に進まず false を返す。元の実装は、tail の
+    //  途中の位置も末尾とみなしていた)
+    bool suffix (char* key, size_t len, npos_t to) const {
       key[len] = '\0';
       if (const int offset = static_cast <int> (to >> 32)) {
         to &= TAIL_OFFSET_MASK;
-        size_t len_tail = std::strlen (&_tail[-_array[to].base]);
+        size_t len_tail = static_cast <size_t> (offset + _array[to].base);
         if (len > len_tail) len -= len_tail; else len_tail = len, len = 0;
         std::memcpy (&key[len], &_tail[static_cast <size_t> (offset) - len_tail], len_tail);
       }
       while (len--) {
         const int from = _array[to].check;
+        if (from < 0) return false; // above the root
         key[len] = static_cast <char> (_array[from].base ^ static_cast <int> (to));
         to = static_cast <npos_t> (from);
       }
+      return true;
     }
     value_type traverse (const char* key, npos_t& from, size_t& pos) const
     { return traverse (key, from, pos, std::strlen (key)); }
@@ -598,14 +624,18 @@ namespace cedar {
     }
     // return the next child if any
     int next (npos_t& from, size_t& len, const npos_t root = 0) {
+#ifndef USE_FAST_LOAD
+      if (! _ninfo) _restore_ninfo ();
+#endif
       uchar c = 0;
       if (const int offset = static_cast <int> (from >> 32)) { // on tail
         if (root >> 32) return CEDAR_NO_PATH;
         from &= TAIL_OFFSET_MASK;
         len -= static_cast <size_t> (offset - (-_array[from].base));
-      } else
+      } else if (_array[from].base >= 0) // pycedar: a leaf has no child to look at
         c    = _ninfo[_array[from].base ^ 0].sibling;
       for (; ! c && from != root; --len) {
+        if (! from) return CEDAR_NO_PATH; // pycedar: root is not an ancestor
         c    = _ninfo[from].sibling;
         from = static_cast <size_t> (_array[from].check);
       }

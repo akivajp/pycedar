@@ -28,7 +28,11 @@ cdef extern from "cedarpp.h" namespace "cedar":
 
         size_t commonPrefixSearch[result_type] (const char* key, result_type* result, size_t result_len, size_t len, npos_t from_) except +
 
-        void suffix (char* key, size_t len, npos_t to) const
+        bool suffix (char* key, size_t len, npos_t to) const
+
+        # pycedar addition: whether an id is a position in use.
+        # (ID が使用中の位置かどうか)
+        bool valid_position (npos_t from_) const
 
         value_type traverse (const char* key, npos_t& from_, size_t& pos) const
 

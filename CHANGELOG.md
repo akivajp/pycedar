@@ -32,6 +32,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   so a loop that loads large tries one after another kept growing.
 - Any call after ``clear(reuse=False)`` crashed the interpreter. The trie is now
   empty and usable, as with ``clear()``.
+- Using an expired or made-up node or node id could crash the interpreter. It
+  now raises ``ValueError`` when the id is not a position in use.
+- ``suffix()`` returned a wrong string for a position in the middle of a key,
+  such as the one ``traverse()`` returns for a prefix.
 
 ## [0.6.4] - 2026-12-23
 

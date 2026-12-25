@@ -211,10 +211,12 @@ cdef class base_trie:
         return self.obj.num_keys()
 
     cpdef (int,npos_t,size_t) begin(self, npos_t from_id=0, size_t length=0):
+        check_position(self, from_id)
         cdef int result = self.obj.begin(from_id, length)
         return result, from_id, length
 
     cpdef (int,npos_t,size_t) next(self, npos_t from_id, size_t length, npos_t root=0):
+        check_position(self, from_id)
         cdef int result = self.obj.next(from_id, length, root)
         return result, from_id, length
 
@@ -424,6 +426,7 @@ cdef list common_prefix_predict(base_trie trie, const char* key, size_t keylen, 
 
     if max_size == 0:
         return result_list
+    check_position(trie, from_id)
     if max_size > 0:
         capacity = <size_t>max_size
     else:
@@ -461,6 +464,7 @@ cdef list common_prefix_search(base_trie trie, const char* key, size_t keylen, n
     # (キー1バイトにつき最大1件しか返らないため、数え上げの一巡が不要)
     if max_size == 0 or keylen == 0:
         return result_list
+    check_position(trie, from_id)
     capacity = keylen
     if max_size > 0 and <size_t>max_size < capacity:
         capacity = <size_t>max_size
@@ -478,6 +482,7 @@ cdef list common_prefix_search(base_trie trie, const char* key, size_t keylen, n
 
 cdef (int, size_t, npos_t) exact_match_search(base_trie trie, const char* key, size_t keylen, size_t from_id=0):
     cdef da[int].result_triple_type result
+    check_position(trie, from_id)
     result = trie.obj.exactMatchSearch[da[int].result_triple_type](key, keylen, from_id)
     return result.value, result.length, result.id
 
@@ -491,6 +496,17 @@ cdef int exact_match_value(base_trie trie, const char* key, size_t keylen):
      setdefault は値だけでよく、ホットな経路で三組の構築や長さ・ノードIDの
      ボックス化は不要なコストになる)"""
     return trie.obj.exactMatchSearch[int](key, keylen, 0)
+
+cdef inline int check_position(base_trie trie, npos_t node_id) except -1:
+    """Raise if ``node_id`` is not a position in use. (使用中の位置でなければ例外)
+
+    Following such an id would read outside cedar's arrays. The root, which most
+    calls start from, is always valid.
+    (そのまま辿ると配列の範囲外を読む。大半の呼び出しの起点である根は常に有効)
+    """
+    if node_id != 0 and not trie.obj.valid_position(node_id):
+        raise ValueError("node id %d is not a position in this trie" % node_id)
+    return 0
 
 cdef inline void reject_embedded_nul(const char* key, size_t keylen) except *:
     """Refuse a key containing a NUL byte. (NUL バイトを含むキーを拒否する)
@@ -539,7 +555,9 @@ cdef inline int check_unchanged(base_trie trie, size_t version) except -1:
     return 0
 
 cdef int erase(base_trie trie, const char* key, size_t keylen, npos_t from_id):
-    cdef int result = trie.obj.erase(key, keylen, from_id)
+    cdef int result
+    check_position(trie, from_id)
+    result = trie.obj.erase(key, keylen, from_id)
     if result == 0:
         trie._version += 1
     return result
@@ -549,6 +567,7 @@ cdef (int, npos_t, size_t) traverse(base_trie trie, const char* key, size_t keyl
     if pos > keylen:
         # cedar would read past the end of the key. (キーの末尾を越えて読んでしまう)
         raise ValueError("pos is beyond the end of the key")
+    check_position(trie, from_id)
     result = trie.obj.traverse(key, from_id, pos, keylen)
     return result, from_id, pos
 
@@ -568,13 +587,15 @@ cdef bytes suffix(base_trie trie, npos_t node_id, size_t length=0):
     cdef bytes buf
     if length == 0:
         return b''
+    check_position(trie, node_id)
     # Must be a fresh object, since cedar writes into it. ``b'\0' * length`` is
     # not one for length 1: CPython hands back the shared one-byte constant, and
     # writing to that changed b'\0' for the whole process.
     # (cedar が書き込むため新規のオブジェクトが必須。b'\0' * 1 は CPython が共有する
     #  定数そのものを返すので、書き込むとプロセス全体の b'\0' が変わってしまう)
     buf = PyBytes_FromStringAndSize(NULL, <Py_ssize_t>length)
-    trie.obj.suffix(PyBytes_AS_STRING(buf), length, node_id)
+    if not trie.obj.suffix(PyBytes_AS_STRING(buf), length, node_id):
+        raise ValueError("length exceeds the key ending at the node id")
     return buf
 
 cdef int update(base_trie trie, const char* key, size_t keylen, int delta=0) except *:
@@ -643,6 +664,7 @@ def _iter_common_prefix_search(base_trie trie, object key, npos_t from_id, int m
     # (list 版に合わせる。空キーは前置キーになり得ない)
     if keylen == 0 or max_size == 0:
         return
+    check_position(trie, from_id)
     # traverse() consumes the key up to its `len` argument in one call, so
     # feed it a growing length: node_id/pos are in/out parameters, so each
     # call resumes at the node the previous one stopped at. This mirrors
@@ -685,6 +707,7 @@ def _iter_common_prefix_predict(base_trie trie, object key, npos_t from_id, int 
     buf = _borrow_key(trie, key, &keylen)
     if max_size == 0:
         return
+    check_position(trie, from_id)
     # Walk the prefix once to find the subtree it ends at.
     # (プレフィックスを一度たどり、その終端の部分木を得る)
     subtree_root = from_id
@@ -858,7 +881,7 @@ cdef class node:
     cdef readonly size_t length
     cdef base_trie trie
 
-    def __cinit__(self, base_trie trie, npos_t id, size_t length, npos_t root=0):
+    def __cinit__(self, base_trie trie not None, npos_t id, size_t length, npos_t root=0):
         self.trie = trie
         self.id = id
         self.length = length

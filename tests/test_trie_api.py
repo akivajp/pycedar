@@ -538,3 +538,62 @@ def test_clear_without_reuse_leaves_a_usable_trie(trie):
     assert trie.exact_match_search('app')[0] == NO_VALUE
     trie.set('usable', 1)
     assert enumerate_trie(trie) == [('usable', 1)]
+
+
+def test_suffix_of_a_position_inside_a_key(trie):
+    """It used to return ``'\\x00pp'``-like garbage when the rest of the key was unique.
+
+    (残りの部分がほかのキーと共有されていないと、``'\\x00pp'`` のような誤った値を返していた)
+    """
+    for prefix in ('b', 'bana', 'banan', 'app', 'appl'):
+        _, node_id, length = trie.traverse(prefix)
+        assert length == len(prefix)
+        assert trie.suffix(node_id, length) == prefix
+
+
+def test_an_expired_node_raises_instead_of_crashing():
+    keys = ['key%dxyz' % i for i in range(5000)]
+    d = pycedar.dict()
+    for i, key in enumerate(keys):
+        d[key] = i
+    nodes = [d.get_node(key) for key in keys]
+    for key in keys:
+        del d[key]
+    for expired in nodes:
+        with pytest.raises(ValueError):
+            expired.key()
+
+
+@pytest.mark.parametrize('node_id', [5, 10 ** 9, 5 << 32, 2 ** 63])
+def test_a_made_up_node_id_raises_instead_of_crashing(trie, node_id):
+    for call in (
+        lambda: trie.suffix(node_id, 3),
+        lambda: trie.begin(node_id),
+        lambda: trie.next(node_id, 3),
+        lambda: trie.traverse('a', node_id),
+        lambda: trie.exact_match_search('a', node_id),
+        lambda: trie.common_prefix_search('a', node_id),
+        lambda: trie.common_prefix_predict('a', node_id),
+        lambda: list(trie.icommon_prefix_search('a', node_id)),
+        lambda: list(trie.icommon_prefix_predict('a', node_id)),
+        lambda: trie.erase('a', node_id),
+    ):
+        with pytest.raises(ValueError):
+            call()
+
+
+def test_a_suffix_longer_than_the_key_raises(trie):
+    _, node_id, length = trie.traverse('app')
+    with pytest.raises(ValueError):
+        trie.suffix(node_id, length + 1)
+
+
+def test_next_stops_at_the_root_when_the_given_root_is_elsewhere(trie):
+    _, elsewhere, _ = trie.traverse('banana')
+    _, node_id, length = trie.traverse('apply')
+    seen = []
+    value = 0
+    while value != NO_PATH:
+        value, node_id, length = trie.next(node_id, length, elsewhere)
+        seen.append(value)
+    assert seen[-1] == NO_PATH
