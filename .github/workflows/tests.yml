@@ -22,16 +22,12 @@ jobs:
         # native runner; CPython ships ARM64 Windows builds for 3.11+ only.
         # (windows-11-arm は MSVC ARM64 ビルドをネイティブランナーで検証する。
         #  CPython の Windows ARM64 版は 3.11 以降のみ提供)
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
         python-version: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]
         exclude:
-          # setup-python does not ship CPython 3.9 for the Apple silicon
-          # runners; the Linux matrix covers that version.
-          # (Apple silicon ランナーには 3.9 が無いため Linux 側で担保する)
-          - os: macos-latest
-            python-version: "3.9"
-          # Nor for Ubuntu 26.04, which ubuntu-latest now points at; 3.9 runs
-          # on ubuntu-24.04 below instead.
+          # setup-python does not ship CPython 3.9 for Ubuntu 26.04, which
+          # ubuntu-latest now points at; 3.9 runs on ubuntu-24.04 below
+          # instead.
           # (ubuntu-latest が指す Ubuntu 26.04 向けの 3.9 も無いため、下で
           #  ubuntu-24.04 を使う)
           - os: ubuntu-latest
@@ -49,6 +45,19 @@ jobs:
           #  が対応廃止)
           - os: ubuntu-latest
             python-version: "3.15t"
+          # macOS runners are scarce: with a job per version, some waited in
+          # the queue until GitHub cancelled them. The oldest version that
+          # setup-python ships for Apple silicon, the newest and the
+          # free-threaded one validate the platform; the release workflow
+          # still tests every macOS wheel.
+          # (macOS のランナーは数が少なく、版ごとにジョブを立てると、割り当てを
+          #  待つうちに取り消されるものが出る。Apple silicon 向けに配布されている
+          #  最も古い版・最新版・フリースレッド版だけにする。macOS の wheel は
+          #  release ワークフローがすべてテストする)
+          - os: macos-latest
+            python-version: "3.10"
+          - os: macos-latest
+            python-version: "3.15"
           - os: macos-latest
             python-version: "3.15t"
           # One job per extra platform is enough to validate the toolchain:
