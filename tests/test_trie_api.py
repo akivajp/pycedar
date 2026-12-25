@@ -597,3 +597,22 @@ def test_next_stops_at_the_root_when_the_given_root_is_elsewhere(trie):
         value, node_id, length = trie.next(node_id, length, elsewhere)
         seen.append(value)
     assert seen[-1] == NO_PATH
+
+
+def test_next_from_a_prefix_without_a_value_visits_the_keys_below():
+    """It used to follow the entry of an unrelated node, sometimes out of bounds.
+
+    (以前は無関係なノードの情報を辿り、範囲外を読むこともあった)
+    """
+    words = [a + b + c for a in 'xyz' for b in 'abcdefgh' for c in 'stuvw']
+    obj = pycedar.str_trie()
+    for i, word in enumerate(words):
+        obj.set(word, i)
+    for prefix in ('x', 'y', 'z', 'xa', 'yd', 'zh'):
+        _, root, depth = obj.traverse(prefix)
+        found = []
+        value, node_id, length = obj.next(root, depth, root)
+        while value != NO_PATH:
+            found.append(obj.suffix(node_id, length))
+            value, node_id, length = obj.next(node_id, length, root)
+        assert found == [word for word in words if word.startswith(prefix)]

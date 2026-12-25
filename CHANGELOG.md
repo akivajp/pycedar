@@ -36,6 +36,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   now raises ``ValueError`` when the id is not a position in use.
 - ``suffix()`` returned a wrong string for a position in the middle of a key,
   such as the one ``traverse()`` returns for a prefix.
+- ``next()`` from such a position could skip keys, return unrelated ones or read
+  out of bounds. It now goes on to the first key below the position.
 
 ## [0.6.4] - 2026-12-23
 

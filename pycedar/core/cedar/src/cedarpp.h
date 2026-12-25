@@ -632,8 +632,14 @@ namespace cedar {
         if (root >> 32) return CEDAR_NO_PATH;
         from &= TAIL_OFFSET_MASK;
         len -= static_cast <size_t> (offset - (-_array[from].base));
-      } else if (_array[from].base >= 0) // pycedar: a leaf has no child to look at
-        c    = _ninfo[_array[from].base ^ 0].sibling;
+      } else if (_array[from].base >= 0) { // pycedar: a leaf has no child to look at
+        // pycedar: without a value here, that slot belongs to another node, or
+        // to none; start from the first child then.
+        // (ここに値が無ければ、その場所は別のノードのものか空き。最初の子から始める)
+        const int to = _array[from].base ^ 0;
+        c    = from && _array[to].check != static_cast <int> (from)
+             ? _ninfo[from].child : _ninfo[to].sibling;
+      }
       for (; ! c && from != root; --len) {
         if (! from) return CEDAR_NO_PATH; // pycedar: root is not an ancestor
         c    = _ninfo[from].sibling;
