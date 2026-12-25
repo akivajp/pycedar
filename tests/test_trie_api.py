@@ -7,8 +7,10 @@ that the primitive layer documented in the README stays covered.
 (``pycedar.dict`` はこれらのラッパーであり、README に記載した低水準層を直接検証する)
 """
 
+import gc
 import os
 import sys
+import weakref
 
 import pytest
 
@@ -507,3 +509,32 @@ def test_an_image_with_damaged_nodes_is_rejected():
             enumerate_trie(target)
             for i in range(3000):
                 target.set('key%dxyz' % i, i)
+
+
+def test_a_dropped_trie_is_released_without_the_garbage_collector():
+    """The trie and its root node used to refer to each other.
+
+    (以前はトライと根のノードが互いを参照していた)
+    """
+    class tracked(pycedar.str_trie):
+        pass
+
+    gc.disable()
+    try:
+        obj = tracked()
+        obj.set('key', 1)
+        reference = weakref.ref(obj)
+        del obj
+        gc_free = reference() is None
+    finally:
+        gc.enable()
+    assert gc_free
+
+
+def test_clear_without_reuse_leaves_a_usable_trie(trie):
+    trie.clear(False)
+    assert trie.num_keys() == 0
+    assert enumerate_trie(trie) == []
+    assert trie.exact_match_search('app')[0] == NO_VALUE
+    trie.set('usable', 1)
+    assert enumerate_trie(trie) == [('usable', 1)]

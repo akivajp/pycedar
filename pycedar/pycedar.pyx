@@ -161,7 +161,6 @@ cdef class base_trie:
     please use specialized classes below
     """
     cdef da[int] obj
-    cdef readonly root
     # Bumped whenever the node layout changes, so that a running generator can
     # notice that its position is no longer valid.
     # (ノード配置が変わるたびに増やす。実行中のジェネレータが位置の失効を検出する)
@@ -173,11 +172,26 @@ cdef class base_trie:
 
     def __cinit__(self):
         self.obj
-        self.root = node(self, 0, 0)
+
+    @property
+    def root(self):
+        """The ``node`` object for the trie root. (トライの根を指す node)
+
+        Built on demand: a stored one would refer back to the trie, and the
+        arrays of a dropped trie would stay allocated until the garbage
+        collector happens to run.
+        (都度作る。保持するとトライとの循環参照になり、不要になったトライの配列が、
+         GC が動くまで解放されない)
+        """
+        return node(self, 0, 0)
 
     cpdef void clear(self, bool reuse=True):
+        # cedar leaves null arrays behind without ``reuse``, and any later call
+        # would crash. The arrays are released either way.
+        # (reuse 無しだと配列が NULL のまま残り、以後の呼び出しで落ちる。
+        #  配列の解放はどちらでも行われる)
         self._version += 1
-        self.obj.clear(reuse)
+        self.obj.clear(True)
 
     cpdef size_t capacity(self):
         return self.obj.capacity()

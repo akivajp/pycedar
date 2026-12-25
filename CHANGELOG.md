@@ -28,6 +28,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Adding keys whose stored suffixes exceed 2 GiB in total could write out of
   bounds, or raise ``MemoryError`` at 1 GiB and leave a broken entry behind. It
   now raises ``MemoryError`` at 2 GiB and leaves the trie unchanged.
+- The memory of a dropped trie was not released until the garbage collector ran,
+  so a loop that loads large tries one after another kept growing.
+- Any call after ``clear(reuse=False)`` crashed the interpreter. The trie is now
+  empty and usable, as with ``clear()``.
 
 ## [0.6.4] - 2026-12-23
 
