@@ -481,9 +481,10 @@ memory and crashed the interpreter.
 ### The serialization format is platform-dependent and unauthenticated
 
 The native cedar ``.dat`` format depends on the pointer size and byte order of
-the machine that wrote it, and it carries no integrity checks. Only load files
-produced by pycedar on a compatible platform and obtained from a trusted
-source.
+the machine that wrote it, and it carries no checksum. A truncated file, or one
+whose indices point outside its arrays, is refused with ``-1``, but a damaged
+value or character goes unnoticed. Only load files produced by pycedar on a
+compatible platform and obtained from a trusted source.
 
 The same applies to ``dumps()`` / ``loads()``, which use the identical layout,
 and to ``pickle`` — pickling serializes this image, so pickles are only

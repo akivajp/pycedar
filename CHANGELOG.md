@@ -18,6 +18,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A ``LICENSE`` file at the top of the repository.
 
+### Fixed
+
+- ``load()``, ``open()``, ``loads()`` and unpickling accepted truncated or
+  damaged images, for example what an interrupted ``save()`` or copy left
+  behind, and the next lookup crashed the interpreter. Such an image is now
+  refused with ``-1`` (``ValueError`` when unpickling). ``loads()`` also keeps
+  the current contents when it runs out of memory while copying the image.
+
 ## [0.6.4] - 2026-12-23
 
 ### Added

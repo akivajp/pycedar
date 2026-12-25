@@ -233,8 +233,8 @@ cdef class base_trie:
         The layout is byte-for-byte what ``save()`` writes to a file, so
         ``dumps()`` output can be written to a file and read back with
         ``open()``/``load()``. The image stays platform-dependent (pointer size
-        and byte order) exactly like the file format, and carries no integrity
-        checks. A malformed image is reported by ``loads()`` returning ``-1``;
+        and byte order) exactly like the file format, and carries no
+        checksum. A malformed image is reported by ``loads()`` returning ``-1``;
         allocation failures raise ``MemoryError``.
         (save() がファイルに書き出すのと同一レイアウトのため、dumps() の結果を
          ファイルに書いて open()/load() で読み戻せる。プラットフォーム依存や
@@ -262,16 +262,15 @@ cdef class base_trie:
         Returns ``0`` on success and ``-1`` for malformed input, matching the
         ``save()`` / ``load()`` convention. Unlike ``load()``, a malformed
         image is rejected before the current contents are touched, so the
-        trie keeps them and stays reusable; only an allocation failure
-        (raised as ``MemoryError``) can leave it empty, as with ``load()``.
+        trie keeps them and stays reusable. The same holds when copying the
+        image runs out of memory (raised as ``MemoryError``).
         The caller's buffer is copied, so it may be released right after the
         call.
         (dumps() または save() が生成したイメージを格納した bytes 類を受け取る。
          bytes, bytearray, memoryview 等の1次元 C 連続バッファを受け付ける。
          save()/load() の慣習に合わせ、成功時 0、不正入力時 -1 を返す。load() と
          異なり、不正なイメージは現在の中身に触れる前に拒否されるため中身は
-         保持される。MemoryError となりうる確保失敗のみ、load() と同様にトライは
-         空になる。バッファはコピーされるため、呼び出し後すぐ解放してよい)
+         保持される。イメージを写すときの確保失敗 (MemoryError) でも同じ。バッファはコピーされるため、呼び出し後すぐ解放してよい)
         """
         cdef const unsigned char[::1] view = data
         if view.shape[0] == 0:

@@ -449,6 +449,10 @@ namespace cedar {
           size_   != std::fread (_array, sizeof (node), size_,   fp))
         { std::fclose (fp); clear (true); return -1; }
       std::fclose (fp);
+      // pycedar: a truncated or damaged file would be followed out of bounds.
+      // (途中で切れた・壊れたファイルは、範囲外への参照を引き起こす)
+      if (! _valid_image (_tail, length_, _array, size_))
+        { clear (true); return -1; }
       _size = static_cast <int> (size_);
       *_length0 = 0;
 #ifdef USE_FAST_LOAD
@@ -508,22 +512,22 @@ namespace cedar {
       const size_t array_bytes = buf_len - length_;
       if (array_bytes % sizeof (node) != 0) return -1;
       const size_t size_ = array_bytes / sizeof (node);
+      // Copy first: the array part of buf may be unaligned, and the contents
+      // must survive a malformed image.
+      // (buf の配列部は整列していないことがあり、不正なイメージでは現在の中身を
+      //  残す必要があるため、先に写してから検査する)
+      node* const array_ = static_cast <node*> (std::malloc (sizeof (node) * size_));
+      char* const tail_  = static_cast <char*> (std::malloc (length_));
+      int*  const tail0_ = static_cast <int*>  (std::malloc (sizeof (int)));
+      if (! array_ || ! tail_ || ! tail0_)
+        { std::free (array_); std::free (tail_); std::free (tail0_); throw std::bad_alloc (); }
+      std::memcpy (tail_,  buf,            length_);
+      std::memcpy (array_, buf + length_,  array_bytes);
+      if (! _valid_image (tail_, length_, array_, size_))
+        { std::free (array_); std::free (tail_); std::free (tail0_); return -1; }
       // set array
       clear (false);
-      _array = static_cast <node*>  (std::malloc (sizeof (node)  * size_));
-      _tail  = static_cast <char*>  (std::malloc (length_));
-      _tail0 = static_cast <int*>   (std::malloc (sizeof (int)));
-      if (! _array || ! _tail || ! _tail0)
-        { // pycedar: mirror the file open() failure path: clear (false) above
-          // already dropped the previous contents, so reset to a valid empty
-          // trie before reporting the failure.
-          // (ファイル版 open() の失敗経路と同じ。直前の clear(false) で中身は
-          //  消えているため、有効な空トライに戻してから失敗を報告する)
-          clear (true);
-          throw std::bad_alloc ();
-        }
-      std::memcpy (_tail,  buf,            length_);
-      std::memcpy (_array, buf + length_,  array_bytes);
+      _array = array_; _tail = tail_; _tail0 = tail0_;
       _size = static_cast <int> (size_);
       *_length0 = 0;
       restore ();
@@ -936,6 +940,42 @@ namespace cedar {
           }
       }
       return flag ? base ^ label_n : to_pn;
+    }
+    // pycedar: whether every index in an image stays inside its arrays, so that
+    // a truncated or damaged one is refused instead of being followed out of
+    // bounds. This is not an integrity check: a wrong value or character still
+    // goes unnoticed.
+    // (イメージ内の添字がすべて配列の範囲に収まるかを調べる。途中で切れた・壊れた
+    //  イメージを拒否するためのもので、値や文字の誤りまでは検出しない)
+    static bool _valid_image (const char* tail, const size_t length, const node* array, const size_t size) {
+      // nodes are allocated in blocks of 256 (ノードは 256 個ずつ確保される)
+      if (! size || size % 256 || size > static_cast <size_t> (INT_MAX)) return false;
+      const long long size_ = static_cast <long long> (size);
+      // every tail entry is a NUL-terminated string followed by its value, so
+      // none may start after the last NUL that still has room for a value
+      // (tail の各要素は NUL 終端の文字列と値。値が収まる最後の NUL より後ろから
+      //  始まる要素はありえない)
+      long long last = static_cast <long long> (length) - 1 - static_cast <long long> (sizeof (value_type));
+      while (last >= static_cast <long long> (sizeof (int)) && tail[last]) --last;
+      if (array[0].check >= 0 || array[0].base < 0 || array[0].base >= size_) return false; // root
+      for (int to = 1; to < size_; ++to) {
+        const long long base  = array[to].base;
+        const long long check = array[to].check;
+        if (check < 0) { // empty: a link of the ring within its block
+          if (base >= 0 || -base >= size_ || -check >= size_) return false;
+          if ((-base) >> 8 != to >> 8 || (-check) >> 8 != to >> 8) return false;
+          if (array[-check].check >= 0 || array[-check].base  != -to) return false;
+          if (array[-base].check  != -to) return false;
+          continue;
+        }
+        if (check >= size_ || (check && array[check].check < 0)) return false;
+        const int base_p = array[check].base;
+        if (base_p < 0 || base_p >> 8 != to >> 8) return false;
+        if (base_p == to) continue; // holds a value, which may be anything
+        if (base >= size_) return false;
+        if (base < 0 && (-base < static_cast <long long> (sizeof (int)) || -base > last)) return false;
+      }
+      return true;
     }
     // test the validity of double array for debug
     void _test (const npos_t from = 0) const {

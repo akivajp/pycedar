@@ -461,3 +461,49 @@ def test_opening_a_file_with_an_impossible_tail_length_fails(trie, tmp_path, len
     assert trie.open(str(path)) == -1
     # Rejected before the contents are touched. (中身に触れる前に拒否される)
     assert enumerate_trie(trie) == before
+
+
+@pytest.mark.parametrize('ratio', [0.5, 0.9, 0.999])
+@pytest.mark.parametrize('kind', ['open', 'loads'])
+def test_a_truncated_image_is_rejected(tmp_path, ratio, kind):
+    """It used to load with ``0`` and crash the interpreter on the next lookup.
+
+    (以前は ``0`` を返して読み込み、次の検索でインタプリタごと落ちていた)
+    """
+    source = pycedar.str_trie()
+    for i in range(3000):
+        source.set('key%dxyz' % i, i)
+    image = source.dumps()
+    cut = image[:int(len(image) * ratio)]
+
+    target = pycedar.str_trie()
+    target.set('kept', 1)
+    if kind == 'loads':
+        assert target.loads(cut) == -1
+        assert enumerate_trie(target) == [('kept', 1)]
+    else:
+        path = tmp_path / 'cut.dat'
+        path.write_bytes(cut)
+        assert target.open(str(path)) == -1
+        assert enumerate_trie(target) == []
+    target.set('usable', 1)
+    assert target.exact_match_search('usable')[0] == 1
+
+
+def test_an_image_with_damaged_nodes_is_rejected():
+    source = pycedar.str_trie()
+    for i in range(3000):
+        source.set('key%dxyz' % i, i)
+    image = source.dumps()
+    start = source.length()                 # nodes follow the tail (tail の後ろがノード)
+    for offset in range(start, len(image), 4001):
+        damaged = bytearray(image)
+        damaged[offset:offset + 8] = b'\x7f' * 8
+        target = pycedar.str_trie()
+        # A value may be anything, so not every damage is noticed; what counts is
+        # that an accepted image is safe to use.
+        # (値は任意なので、すべては検出できない。受け入れたなら安全に使えればよい)
+        if target.loads(damaged) == 0:
+            enumerate_trie(target)
+            for i in range(3000):
+                target.set('key%dxyz' % i, i)
