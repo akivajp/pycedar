@@ -494,14 +494,42 @@ portable between machines of the same platform and integrity is not verified.
 ### I/O failures are reported through return codes
 
 ``save()`` / ``load()`` / ``open()`` return ``0`` on success and ``-1`` on
-failure instead of raising; check the return value. A failed ``save()``, on a
-full disk for example, can leave an incomplete file behind.
+failure instead of raising; check the return value.
 
 Running out of memory is the exception to that rule: ``save()`` and ``load()``
 raise ``MemoryError`` rather than returning ``-1``. A failed ``load()`` leaves
 the trie **empty**, because the previous contents are released before the new
 ones are allocated. The instance stays valid and can be reused. See
 [``pycedar/core/cedar/README.md``](https://github.com/akivajp/pycedar/blob/master/pycedar/core/cedar/README.md).
+
+### ``save()`` replaces the file
+
+``save()`` writes to a temporary file in the same directory and then puts it in
+place of the old one. When it fails, on a full disk for example, or when the
+process is killed, the previous file is still there, and a program that loads
+the file meanwhile gets the old contents. This has some consequences:
+
+- The disk needs room for the old and the new file at the same time.
+- A program that already has the file open keeps seeing the old contents.
+- A killed process can leave a ``.pycedar-*.tmp`` file behind.
+
+Symbolic links, the owner and the permissions are kept (on Linux including
+ACLs; on Windows the new file takes the access rights of its directory). The
+file is written directly, and a failure can leave it incomplete, when
+
+- ``mode`` is not one that rewrites the file, such as ``'ab'``;
+- it is not a regular file, or has other hard links;
+- it cannot be replaced, for example in a directory without write permission, or
+  on Windows while another program has it open or when its path contains
+  non-ASCII characters.
+
+The data is not flushed to the disk explicitly, so a power failure can still
+lose it. To write the file directly in every case, use ``dumps()``:
+
+```python
+>>> with open('test.dat', 'wb') as file:
+...     size = file.write(d.dumps())
+```
 
 ## Development
 
