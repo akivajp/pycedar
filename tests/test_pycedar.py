@@ -676,6 +676,111 @@ def test_pickle_roundtrip():
     assert rebuilt.exact_match_search('apple')[0] == 1
 
 
+class _Named(pycedar.dict):
+    """A subclass with an attribute, a slot and required arguments.
+
+    (属性、スロット、必須の引数を持つサブクラス)
+    """
+
+    __slots__ = ('slot', 'unset', '__dict__')
+
+    def __new__(cls, name, type):
+        return super().__new__(cls, type)
+
+    def __init__(self, name, type):
+        self.name = name
+        self.slot = [name]
+
+
+class _Plain(pycedar.dict):
+    pass
+
+
+class _Stateful(pycedar.dict):
+    def __getstate__(self):
+        return {'saved': self.name}
+
+    def __setstate__(self, state):
+        self.name = state['saved'] + ' restored'
+
+
+class _NamedTrie(pycedar.str_trie):
+    pass
+
+
+class _WrittenBy064:
+    """Pickles as a subclass of pycedar.dict did up to 0.6.4.
+
+    (0.6.4 までの pycedar.dict のサブクラスと同じ pickle になる)
+    """
+
+    def __init__(self, d):
+        self.args = (d.type, d.dumps())
+
+    def __reduce__(self):
+        return pycedar._dict_from_image, self.args
+
+
+def _duplicates(obj):
+    """Copies of ``obj`` made in every supported way. (対応する全方法での複製)"""
+    import copy
+    yield copy.copy(obj)
+    yield copy.deepcopy(obj)
+    for protocol in range(pickle.HIGHEST_PROTOCOL + 1):
+        yield pickle.loads(pickle.dumps(obj, protocol))
+
+
+@pytest.mark.parametrize('key_type, key', [(str, 'key'), (bytes, b'key')])
+def test_subclasses_keep_their_type_and_attributes(key_type, key):
+    """They used to come back as a bare pycedar.dict. (型も属性も失われていた)"""
+    named = _Named('first', key_type)
+    named[key] = 1
+    named.extra = {'a': 1}
+    for restored in _duplicates(named):
+        assert type(restored) is _Named
+        assert restored.type is key_type
+        assert (restored.name, restored.slot, restored.extra) == ('first', ['first'], {'a': 1})
+        assert not hasattr(restored, 'unset')
+        assert dict(restored.items()) == {key: 1}
+
+    plain = _Plain(key_type)
+    plain[key] = 2
+    for restored in _duplicates(plain):
+        assert type(restored) is _Plain
+        assert restored.__dict__ == {}
+        assert dict(restored.items()) == {key: 2}
+
+
+def test_subclasses_can_customize_their_state():
+    d = _Stateful()
+    d['key'] = 1
+    d.name = 'name'
+    for restored in _duplicates(d):
+        assert type(restored) is _Stateful
+        assert restored.name == 'name restored'
+        assert restored['key'] == 1
+
+
+def test_trie_subclasses_keep_their_attributes():
+    trie = _NamedTrie()
+    trie.set('key', 1)
+    trie.name = 'name'
+    for restored in _duplicates(trie):
+        assert type(restored) is _NamedTrie
+        assert restored.name == 'name'
+        assert restored.exact_match_search('key')[0] == 1
+
+
+def test_pickles_stay_compatible_with_earlier_versions():
+    d = pycedar.dict()
+    d['key'] = 1
+    restored = pickle.loads(pickle.dumps(_WrittenBy064(d)))
+    assert type(restored) is pycedar.dict
+    assert dict(restored.items()) == {'key': 1}
+    # What 0.6.4 can read. (0.6.4 が読める形)
+    assert d.__reduce__() == (pycedar._dict_from_image, (str, d.dumps()))
+
+
 def test_copy_independent_from_original():
     import copy
 
