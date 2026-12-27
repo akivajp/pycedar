@@ -3,10 +3,13 @@
 (``pycedar.dict`` の高水準 API に対するテスト)
 """
 
+import errno
 import os
 import pickle
 import random
 import string
+import subprocess
+import sys
 import tempfile
 
 import pytest
@@ -1182,6 +1185,159 @@ def test_a_path_containing_a_nul_byte_is_rejected(tmp_path, monkeypatch):
 def test_save_reports_a_full_disk(count):
     """It used to return 0 with the data lost. (データを失っても 0 を返していた)"""
     assert _numbered(count).save('/dev/full') == -1
+
+
+### replacing the file on save (保存時のファイルの置き換え)
+
+posix_only = pytest.mark.skipif(os.name != 'posix', reason='needs POSIX')
+
+
+def _load(path):
+    d = pycedar.dict()
+    assert d.load(path) == 0
+    return dict(d.items())
+
+
+@posix_only
+@pytest.mark.parametrize('existing', [True, False])
+def test_a_failed_save_keeps_the_previous_file(tmp_path, existing):
+    """It used to leave the beginning of the new image in its place.
+
+    (以前は、書きかけの新しいデータに置き換わっていた)
+    """
+    path = tmp_path / 'kept.dat'
+    if existing:
+        assert _numbered(3).save(path) == 0
+    # A limit on the file size stops the writing halfway, like a full disk.
+    # Set in another process, since it cannot always be raised again.
+    # (ファイルの大きさの上限で、ディスクの空き不足と同じく途中で書き込みを
+    #  失敗させる。元に戻せないことがあるため、別のプロセスで設定する)
+    code = """
+import resource, signal, sys, pycedar
+signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+d = pycedar.dict()
+for i in range(3000):
+    d['key %d' % i] = i
+resource.setrlimit(resource.RLIMIT_FSIZE, (8192, 8192))
+print(d.save(sys.argv[1]))
+"""
+    output = subprocess.check_output([sys.executable, '-c', code, str(path)])
+    assert output.strip() == b'-1'
+    if existing:
+        assert _load(path) == dict(_numbered(3).items())
+        assert list(tmp_path.iterdir()) == [path]
+    else:
+        assert list(tmp_path.iterdir()) == []
+
+
+def test_save_replaces_the_file_and_leaves_nothing_else(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    for name in ('relative.dat', str(tmp_path / 'absolute.dat')):
+        for count in (3000, 3):
+            d = _numbered(count)
+            assert d.save(name) == 0
+            assert _load(name) == dict(d.items())
+    assert sorted(os.listdir(tmp_path)) == ['absolute.dat', 'relative.dat']
+
+
+@posix_only
+def test_save_keeps_the_permissions_and_follows_the_umask(tmp_path):
+    path = tmp_path / 'mode.dat'
+    old = os.umask(0o027)
+    try:
+        assert _numbered(3).save(path) == 0
+        assert path.stat().st_mode & 0o777 == 0o640
+        path.chmod(0o604)
+        os.utime(path, (1, 1))
+        assert _numbered(4).save(path) == 0
+    finally:
+        os.umask(old)
+    assert path.stat().st_mode & 0o777 == 0o604
+    assert path.stat().st_mtime > 1
+
+
+@posix_only
+def test_save_through_a_symbolic_link_keeps_the_link(tmp_path):
+    (tmp_path / 'data').mkdir()
+    target = tmp_path / 'data' / 'target.dat'
+    link = tmp_path / 'link.dat'
+    link.symlink_to(os.path.join('data', 'target.dat'))
+    # The first save creates the target of a dangling link.
+    # (最初の保存では、リンク先がまだ無い)
+    for count in (3, 5):
+        assert _numbered(count).save(link) == 0
+        assert link.is_symlink()
+        assert _load(target) == dict(_numbered(count).items())
+    assert list((tmp_path / 'data').iterdir()) == [target]
+
+
+@posix_only
+def test_save_writes_directly_to_a_file_with_hard_links(tmp_path):
+    path = tmp_path / 'one.dat'
+    assert _numbered(3).save(path) == 0
+    os.link(path, tmp_path / 'two.dat')
+    assert _numbered(5).save(path) == 0
+    assert _load(tmp_path / 'two.dat') == dict(_numbered(5).items())
+
+
+@posix_only
+@pytest.mark.skipif(hasattr(os, 'geteuid') and os.geteuid() == 0,
+                    reason='root ignores the permissions')
+def test_save_respects_a_read_only_file_and_directory(tmp_path):
+    path = tmp_path / 'file.dat'
+    assert _numbered(3).save(path) == 0
+    # A replacement would not need the permission to write to the file.
+    # (置き換えだけなら、ファイルの書き込み権限が無くてもできてしまう)
+    path.chmod(0o444)
+    assert _numbered(5).save(path) == -1
+    assert _load(path) == dict(_numbered(3).items())
+    # No temporary file can be created here, but the file can be written.
+    # (一時ファイルは作れないが、ファイルには書ける)
+    path.chmod(0o644)
+    tmp_path.chmod(0o555)
+    try:
+        assert _numbered(5).save(path) == 0
+    finally:
+        tmp_path.chmod(0o755)
+    assert _load(path) == dict(_numbered(5).items())
+
+
+def test_save_falls_back_when_the_file_cannot_be_replaced(tmp_path, monkeypatch):
+    """As on Windows, while another program has the file open.
+
+    (Windows で、ほかのプログラムがファイルを開いているときなど)
+    """
+    path = tmp_path / 'busy.dat'
+    assert _numbered(3).save(path) == 0
+
+    def refuse(source, target):
+        raise PermissionError(errno.EACCES, 'in use')
+
+    monkeypatch.setattr(os, 'replace', refuse)
+    assert _numbered(5).save(path) == 0
+    assert _load(path) == dict(_numbered(5).items())
+    assert list(tmp_path.iterdir()) == [path]
+
+
+def test_save_while_the_file_is_open_for_reading(tmp_path):
+    path = tmp_path / 'open.dat'
+    assert _numbered(3).save(path) == 0
+    with open(path, 'rb'):
+        assert _numbered(5).save(path) == 0
+    assert _load(path) == dict(_numbered(5).items())
+    assert list(tmp_path.iterdir()) == [path]
+
+
+def test_save_in_append_mode_still_appends(tmp_path):
+    path = tmp_path / 'two.dat'
+    first, second = _numbered(3), _numbered(5)
+    assert first.save(path) == 0
+    offset = path.stat().st_size
+    assert second.save(path, 'ab') == 0
+    raw = pycedar.str_trie()
+    assert raw.open(path, 'rb', offset) == 0
+    assert raw.num_keys() == 5
+    assert path.read_bytes() == first.dumps() + second.dumps()
 
 
 def test_dict_can_be_subscripted_in_annotations():

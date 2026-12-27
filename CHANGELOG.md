@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Behavior change**: ``save()`` writes to a temporary file in the same
+  directory and then replaces the target, so a failed or interrupted save no
+  longer destroys the previous file. It needs room for both files, and programs
+  that have the old file open keep seeing the old contents. Symbolic links, the
+  owner and the permissions are kept, and files that cannot be replaced are
+  still written directly. To write directly in every case, as before, write the
+  result of ``dumps()`` to the file yourself.
 - The package metadata states the license as an SPDX expression,
   ``GPL-2.0-only OR LGPL-2.1-only OR BSD-2-Clause``. The old text joined the
   three with "and", although you may choose any one of them, as the README and
