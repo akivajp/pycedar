@@ -391,7 +391,20 @@ A ``dict``-like façade over a trie. ``pycedar.dict(key_type)`` accepts ``str``
 | ``loads(data)`` | Replace the trie with an image from ``dumps()``/``save()``, given as any bytes-like object (``bytes``, ``bytearray``, ``memoryview``, ...). Returns ``0`` / ``-1``. |
 
 ``pycedar.dict`` (and the trie classes) support ``pickle``, ``copy.copy()`` and
-``copy.deepcopy()`` through the same serialized image.
+``copy.deepcopy()`` through the same serialized image. Subclasses keep their
+type and their attributes, which must be picklable themselves; ``__init__`` of a
+``pycedar.dict`` subclass is not called again. Up to 0.6.4 such a subclass came
+back as a bare ``pycedar.dict`` without its attributes. To keep that:
+
+```python
+>>> class Bare(pycedar.dict):
+...     def __reduce__(self):
+...         plain = pycedar.dict(self.type)
+...         plain.loads(self.dumps())
+...         return plain.__reduce__()
+>>> type(copy.copy(Bare())) is pycedar.dict
+True
+```
 
 ``filepath`` is a ``str`` or a path object such as ``pathlib.Path``.
 
