@@ -420,6 +420,22 @@ Python 3 では ``unicode`` は ``str`` と同じなので、``unicode_trie`` �
 範囲外の値は ``OverflowError`` になります。``update()`` の結果が範囲を外れる場合も同じで、
 元の値は変わりません。
 
+渡せるのは整数だけです。``int`` と ``bool`` のほか、NumPy の整数など ``__index__`` を持つ
+型も使えます。``float`` や ``Decimal`` は、小数部が無くても ``TypeError`` になります。
+0.6.4 までは、エラーを出さずに小数部を切り捨てていました。切り捨ててよい場合は、
+``int()`` で変換してから渡してください。
+
+```python
+>>> rounded = pycedar.dict()
+>>> rounded['key'] = 1.5
+Traceback (most recent call last):
+    ...
+TypeError: the value must be an integer, not float; ...
+>>> rounded['key'] = int(1.5)
+>>> rounded['key']
+1
+```
+
 ``-1`` と ``-2`` は、cedar が「値なし」（``base_trie.NO_VALUE``）と「経路なし」
 （``base_trie.NO_PATH``）を表すために使っています。どの方法でも登録できません。
 

@@ -426,6 +426,22 @@ Values are stored as C ``int``, so they must fit in ``-2**31 .. 2**31-1``;
 anything larger raises ``OverflowError``. So does an ``update()`` whose result
 would not fit, which leaves the stored value unchanged.
 
+Only integers are accepted: ``int``, ``bool``, NumPy integers and anything else
+with ``__index__``. A ``float`` or a ``Decimal`` raises ``TypeError``, even when
+it has no fraction. Up to 0.6.4 the fraction was dropped without a word; convert
+the value with ``int()`` if that is what you want:
+
+```python
+>>> rounded = pycedar.dict()
+>>> rounded['key'] = 1.5
+Traceback (most recent call last):
+    ...
+TypeError: the value must be an integer, not float; ...
+>>> rounded['key'] = int(1.5)
+>>> rounded['key']
+1
+```
+
 ``-1`` and ``-2`` are cedar's sentinels — ``base_trie.NO_VALUE`` and
 ``base_trie.NO_PATH`` — and every writer rejects them:
 
