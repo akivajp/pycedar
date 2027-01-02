@@ -209,6 +209,10 @@ pickling and copying:
 * ``keys()``, ``values()`` and ``items()`` are one-shot generators, not views.
 * Values are C ``int`` only, and some keys and values are rejected (see
   [Limitations](#limitations)).
+* ``==`` tells only whether the two are the same object. To compare the
+  contents, convert them first: ``dict(d1) == dict(d2)``.
+* The only argument it takes is the key type. Neither a mapping nor keyword
+  arguments can be given to fill it, so assign the items one by one.
 
 As with ``dict``, adding or removing keys while iterating raises
 ``RuntimeError``; overwriting the value of an existing key is fine.
